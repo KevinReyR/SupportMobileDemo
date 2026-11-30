@@ -1,6 +1,9 @@
 [functions.send-contractor-onboarding-email]
 verify_jwt = true
 
+[functions.onboarding-email-events]
+verify_jwt = false
+
 [functions.send-contractor-termination-email]
 verify_jwt = true
 

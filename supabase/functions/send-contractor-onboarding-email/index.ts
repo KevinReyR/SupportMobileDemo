@@ -77,12 +77,6 @@ Deno.serve(async (req) => {
     .order("start_date", { ascending: false }).order("id", { ascending: false }).limit(1).single();
   if (currentContractError || !currentContract) return jsonResponse({ error: "Contrato no disponible" }, 400);
 
-  await serviceClient
-    .from("contractor_onboarding_invites")
-    .update({ status: "EXPIRED", updated_at: colombiaNow() })
-    .eq("contractor_id", contractorId)
-    .in("status", ["PENDING", "DATA_SUBMITTED"]);
-
   const token = randomToken();
   const tokenHash = await sha256Hex(token);
   const expiresAt = addDaysColombia(ONBOARDING_DAYS);
@@ -90,28 +84,32 @@ Deno.serve(async (req) => {
   const link = `${webUrl.replace(/\/$/, "")}/onboarding?token=${encodeURIComponent(token)}`;
   const bannerUrl = `${supabaseUrl.replace(/\/$/, "")}/storage/v1/object/public/supplies/images/bannersupport-email.jpg`;
 
-  const { error: inviteError } = await serviceClient.from("contractor_onboarding_invites").insert({
+  const { data: invite, error: inviteError } = await serviceClient.from("contractor_onboarding_invites").insert({
     contractor_id: contractorId,
     contractor_contract_id: currentContract.id,
     email: contractor.email,
     token_hash: tokenHash,
     expires_at: expiresAt,
-    sent_at: colombiaNow(),
+    email_send_status: "PENDING",
     created_by: userData.user.id,
-  });
-  if (inviteError) return jsonResponse({ error: inviteError.message }, 400);
+  }).select("id").single();
+  if (inviteError || !invite) return jsonResponse({ error: inviteError?.message ?? "No fue posible crear la invitación." }, 400);
 
-  const emailResponse = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${resendApiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      from: fromEmail,
-      to: contractor.email,
-      subject: "Completa tus datos - Support Colombia",
-      html: `
+  let emailResponse: Response;
+  try {
+    emailResponse = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${resendApiKey}`,
+        "Content-Type": "application/json",
+        "Idempotency-Key": invite.id,
+      },
+      body: JSON.stringify({
+        from: fromEmail,
+        to: contractor.email,
+        subject: "Completa tus datos - Support Colombia",
+        tags: [{ name: "onboarding_invite_id", value: invite.id }],
+        html: `
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="width:100%;background:#F4F6FA;font-family:Arial,sans-serif;color:#17213A">
           <tr>
             <td align="center" style="padding:16px 10px">
@@ -133,12 +131,21 @@ Deno.serve(async (req) => {
             </td>
           </tr>
         </table>
-      `,
-    }),
-  });
+        `,
+      }),
+    });
+  } catch (error) {
+    // The provider may have accepted the request before the connection failed.
+    // Preserve the previous link and leave this attempt pending for reconciliation.
+    console.error("Onboarding email delivery could not be confirmed", error);
+    return jsonResponse({ error: "No se pudo confirmar el envío. Revisa Resend antes de volver a intentarlo." }, 503);
+  }
 
   if (!emailResponse.ok) {
     const detail = await emailResponse.text();
+    const { error: markError } = await serviceClient.from("contractor_onboarding_invites")
+      .update({ email_send_status: "FAILED", status: "EXPIRED" }).eq("id", invite.id);
+    if (markError) console.error("Could not mark rejected onboarding email", markError);
     console.error("Resend rejected onboarding email", {
       status: emailResponse.status,
       detail,
@@ -149,6 +156,20 @@ Deno.serve(async (req) => {
       ok: false,
       error: `No fue posible enviar el correo: ${detail}`,
     });
+  }
+
+  const emailResult = await emailResponse.json().catch(() => null);
+  if (typeof emailResult?.id !== "string" || !emailResult.id) {
+    console.error("Resend accepted onboarding email without an id", { inviteId: invite.id });
+    return jsonResponse({ error: "El proveedor aceptó el correo, pero no confirmó su identificador. Revisa Resend antes de reenviar." }, 503);
+  }
+  const { error: confirmError } = await serviceClient.rpc("confirm_contractor_onboarding_email", {
+    p_invite_id: invite.id,
+    p_resend_email_id: emailResult.id,
+  });
+  if (confirmError) {
+    console.error("Could not confirm onboarding email", { inviteId: invite.id, error: confirmError });
+    return jsonResponse({ error: "El correo fue aceptado, pero no se pudo confirmar su registro. Revisa el estado antes de reenviar." }, 503);
   }
 
   return jsonResponse({ ok: true, email: contractor.email });
