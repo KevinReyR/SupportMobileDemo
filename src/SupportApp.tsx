@@ -2,6 +2,7 @@
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   Image,
   InteractionManager,
   Keyboard,
@@ -61,6 +62,7 @@ import {
   loadAdminPayroll,
   loadAppData,
   loadContractorLastOperations,
+  loadTodayContractorAssignments,
   loadContractorOnboardingStatuses,
   loadClientContractorProfile,
   loadClientContractorHistory,
@@ -160,6 +162,7 @@ import type {
   RoleCode,
   ShiftAssignmentCheck,
   StatisticsSummary,
+  TodayAssignmentSnapshot,
   UserContext,
   WorkwearMovement,
   WorkwearMovementType,
@@ -313,6 +316,7 @@ const EMPTY_DATA: AppData = {
   operationHistoryExpanded: false,
   requests: [],
   contractors: [],
+  todayAssignments: null,
   clientContractors: [],
   areas: [],
   shifts: [],
@@ -621,6 +625,7 @@ export default function SupportApp() {
   const [data, setData] = useState<AppData>(EMPTY_DATA);
   const dataRef = useRef<AppData>(EMPTY_DATA);
   const [operationFeedLoading, setOperationFeedLoading] = useState(false);
+  const [todayAssignmentsLoading, setTodayAssignmentsLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [screen, setScreen] = useState<Screen>("operations");
@@ -634,6 +639,7 @@ export default function SupportApp() {
   const hydratedUserIdRef = useRef<string | null>(null);
   const activePerformanceTraceRef = useRef<PerformanceTrace | null>(null);
   const pendingRenderRef = useRef<{ trace: PerformanceTrace; startedAt: number } | null>(null);
+  const todayAssignmentsRequestRef = useRef<Promise<void> | null>(null);
   const initialPerformanceTraceRef = useRef<PerformanceTrace | null>(null);
   if (!initialPerformanceTraceRef.current) {
     initialPerformanceTraceRef.current = createPerformanceTrace("session_restore", Platform.OS);
@@ -834,6 +840,55 @@ export default function SupportApp() {
     });
   }, []);
 
+  const refreshTodayAssignments = useCallback(async () => {
+    if (!context || (context.roleCode !== "DIRECTOR" && context.roleCode !== "COORDINATOR")) return;
+    if (todayAssignmentsRequestRef.current) return todayAssignmentsRequestRef.current;
+    setTodayAssignmentsLoading(true);
+    const request = loadTodayContractorAssignments()
+      .then((snapshot) => {
+        if (mountedRef.current && hydratedUserIdRef.current === context.id) {
+          commitData((current) => ({ ...current, todayAssignments: snapshot }));
+        }
+      })
+      .catch((cause) => {
+        if (mountedRef.current && hydratedUserIdRef.current === context.id) {
+          commitData((current) => ({ ...current, todayAssignments: null }));
+        }
+        throw cause;
+      })
+      .finally(() => {
+        todayAssignmentsRequestRef.current = null;
+        if (mountedRef.current) setTodayAssignmentsLoading(false);
+      });
+    todayAssignmentsRequestRef.current = request;
+    return request;
+  }, [commitData, context?.id, context?.roleCode]);
+
+  useEffect(() => {
+    if (booting || loading || (screen !== "operations" && screen !== "staff")) return;
+    void refreshTodayAssignments().catch(() => {});
+  }, [booting, loading, screen, refreshTodayAssignments]);
+
+  useEffect(() => {
+    if (screen !== "operations" && screen !== "staff") return;
+    const refreshOnResume = () => { void refreshTodayAssignments().catch(() => {}); };
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") refreshOnResume();
+    });
+    const refreshOnVisible = () => {
+      if (document.visibilityState === "visible") refreshOnResume();
+    };
+    if (Platform.OS === "web") document.addEventListener("visibilitychange", refreshOnVisible);
+    const timer = setInterval(() => {
+      if (dataRef.current.todayAssignments?.date !== todayIso()) refreshOnResume();
+    }, 30_000);
+    return () => {
+      subscription.remove();
+      if (Platform.OS === "web") document.removeEventListener("visibilitychange", refreshOnVisible);
+      clearInterval(timer);
+    };
+  }, [screen, refreshTodayAssignments]);
+
   const refreshInitialOperationFeed = useCallback(async () => {
     setOperationFeedLoading(true);
     try {
@@ -917,9 +972,14 @@ export default function SupportApp() {
       ...(previous?.contractorIds ?? []),
       ...updated.contractorIds,
     ])];
-    const lastOperations = context?.roleCode !== "CLIENT" && refreshContractors
-      ? await loadContractorLastOperations(affectedContractorIds)
-      : [];
+    const [lastOperations, todayAssignments] = await Promise.all([
+      context?.roleCode !== "CLIENT" && refreshContractors
+        ? loadContractorLastOperations(affectedContractorIds)
+        : Promise.resolve([]),
+      context?.roleCode === "DIRECTOR" || context?.roleCode === "COORDINATOR"
+        ? loadTodayContractorAssignments().catch(() => null)
+        : Promise.resolve(null),
+    ]);
     const lastByContractor = new Map(lastOperations.map((item) => [item.contractorId, item]));
     const today = todayIso();
     const recentStart = dateToIso(addDays(isoToDate(today), -2));
@@ -937,6 +997,7 @@ export default function SupportApp() {
       return {
         ...current,
         operations: mergedOperations,
+        todayAssignments,
         operationHistoryIds: historyIds,
         contractors: refreshContractors
           ? current.contractors.map((contractor) => {
@@ -1064,12 +1125,15 @@ export default function SupportApp() {
               <Operations
                 context={context}
                 operations={data.operations}
+                contractors={data.contractors}
+                todayAssignments={data.todayAssignments}
                 historyIds={data.operationHistoryIds}
                 hasMore={data.hasMoreOperations}
                 historyExpanded={data.operationHistoryExpanded}
                 loading={loading || operationFeedLoading}
                 onRefreshInitial={refreshInitialOperationFeed}
                 onRefreshAlerts={refreshOperationAlerts}
+                onRefreshAssignments={refreshTodayAssignments}
                 onLoadDate={loadOperationDate}
                 onLoadMore={loadMoreOperationHistory}
                 onOpen={openOperation}
@@ -1146,6 +1210,9 @@ export default function SupportApp() {
                 <Staff
                   context={context}
                   contractors={data.contractors}
+                  todayAssignments={data.todayAssignments}
+                  assignmentsLoading={todayAssignmentsLoading}
+                  onRefreshAssignments={refreshTodayAssignments}
                   onOpen={openContractor}
                   onCreate={() => navigate("create-contractor")}
                 />
@@ -2212,12 +2279,15 @@ function Header({
 function Operations({
   context,
   operations,
+  contractors,
+  todayAssignments,
   historyIds,
   hasMore,
   historyExpanded,
   loading,
   onRefreshInitial,
   onRefreshAlerts,
+  onRefreshAssignments,
   onLoadDate,
   onLoadMore,
   onOpen,
@@ -2225,12 +2295,15 @@ function Operations({
 }: {
   context: UserContext;
   operations: Operation[];
+  contractors: Contractor[];
+  todayAssignments: TodayAssignmentSnapshot | null;
   historyIds: number[];
   hasMore: boolean;
   historyExpanded: boolean;
   loading: boolean;
   onRefreshInitial: () => Promise<void>;
   onRefreshAlerts: () => Promise<void>;
+  onRefreshAssignments: () => Promise<void>;
   onLoadDate: (date: string) => Promise<Operation[]>;
   onLoadMore: () => Promise<void>;
   onOpen: (id: number) => void;
@@ -2261,16 +2334,27 @@ function Operations({
       ? dateOperations
       : historyOperations;
   const totalToday = todayOperations.reduce((total, item) => total + item.people, 0);
+  const activeContractorIds = new Set(contractors.filter((item) => item.contractStatus === "ACTIVO").map((item) => item.id));
+  const currentAssignments = todayAssignments?.date === today ? todayAssignments : null;
+  const assignedActive = currentAssignments?.contractorIds.filter((id) => activeContractorIds.has(id)).length ?? 0;
+  const assignmentPercent = activeContractorIds.size > 0
+    ? Math.round(assignedActive * 100 / activeContractorIds.size)
+    : 0;
   const refreshVisibleOperations = async () => {
     try {
-      if (selectedDate) {
-        const rows = await onLoadDate(selectedDate);
-        setSelectedDateIds(rows.map((operation) => operation.id));
-      } else if (changesRequestedOnly) {
-        await onRefreshAlerts();
-      } else {
-        await onRefreshInitial();
-      }
+      await Promise.all([
+        (async () => {
+          if (selectedDate) {
+            const rows = await onLoadDate(selectedDate);
+            setSelectedDateIds(rows.map((operation) => operation.id));
+          } else if (changesRequestedOnly) {
+            await onRefreshAlerts();
+          } else {
+            await onRefreshInitial();
+          }
+        })(),
+        onRefreshAssignments(),
+      ]);
     } catch (cause) {
       showMessage("No fue posible actualizar", errorMessage(cause));
     }
@@ -2313,6 +2397,12 @@ function Operations({
           />
           <Kpi value={String(pending.length)} label="Operaciones Pendientes" icon="alert-circle" />
           <Kpi value={String(totalToday)} label="Personal hoy" icon="people" />
+          <Kpi
+            value={activeContractorIds.size === 0 ? "0 %" : currentAssignments ? `${assignmentPercent} %` : "—"}
+            label="Asignación hoy"
+            icon="pie-chart-outline"
+            detail={activeContractorIds.size === 0 ? "0 de 0 activos" : currentAssignments ? `${assignedActive} de ${activeContractorIds.size} activos` : "Dato no disponible"}
+          />
         </View>
       )}
       {context.role === "Director" && pending.length > 0 && (
@@ -5169,17 +5259,24 @@ function CedulaPreviewSlot({ title, uri, onTake, actionLabel, actionIcon }: {
 function Staff({
   context,
   contractors,
+  todayAssignments,
+  assignmentsLoading,
+  onRefreshAssignments,
   onOpen,
   onCreate,
 }: {
   context: UserContext;
   contractors: Contractor[];
+  todayAssignments: TodayAssignmentSnapshot | null;
+  assignmentsLoading: boolean;
+  onRefreshAssignments: () => Promise<void>;
   onOpen: (id: number) => void;
   onCreate: () => void;
 }) {
   type ContractStatusFilter = "TODOS" | "ACTIVO" | "INACTIVO";
   type ContractAgeFilter = 0 | 3 | 6 | 12;
   type OnboardingFilter = "TODOS" | ContractorOnboardingStatus;
+  type AssignmentFilter = "TODOS" | "ASIGNADOS" | "SIN_ASIGNACION";
   const onboardingLabels: Record<ContractorOnboardingStatus, string> = {
     NO_ENVIADO: "No enviado", INVITADO: "Invitado", DATOS_ENVIADOS: "Datos enviados",
     FIRMADO: "Firmado", VENCIDO: "Vencido", REBOTADO: "Correo rebotado",
@@ -5189,6 +5286,7 @@ function Staff({
   const [statusFilter, setStatusFilter] = useState<ContractStatusFilter>("ACTIVO");
   const [ageFilter, setAgeFilter] = useState<ContractAgeFilter>(0);
   const [onboardingFilter, setOnboardingFilter] = useState<OnboardingFilter>("TODOS");
+  const [assignmentFilter, setAssignmentFilter] = useState<AssignmentFilter>("TODOS");
   const [onboardingStatuses, setOnboardingStatuses] = useState<Record<number, ContractorOnboardingStatus> | null>(null);
   const [onboardingLoading, setOnboardingLoading] = useState(false);
   const [onboardingError, setOnboardingError] = useState("");
@@ -5213,6 +5311,8 @@ function Staff({
   const showQuickFilters = context.roleCode === "COORDINATOR" || context.roleCode === "DIRECTOR";
   const pendingCount = contractors.filter((contractor) => contractor.contractStatus === "PENDIENTE").length;
   const today = todayIso();
+  const currentAssignments = todayAssignments?.date === today ? todayAssignments : null;
+  const assignedIds = new Set(currentAssignments?.contractorIds ?? []);
   const normalizedQuery = query.trim().toLowerCase();
   const visible = contractors.filter((contractor) => {
     const matchesQuery = `${contractor.fullName} ${contractor.document} ${contractor.phone ?? ""} ${contractor.email ?? ""}`
@@ -5221,6 +5321,11 @@ function Staff({
     if (!matchesQuery) return false;
     if (pendingOnly) return contractor.contractStatus === "PENDIENTE";
     if (statusFilter !== "TODOS" && contractor.contractStatus !== statusFilter) return false;
+    if (assignmentFilter !== "TODOS") {
+      if (!currentAssignments) return false;
+      if (contractor.contractStatus !== "ACTIVO") return false;
+      if (assignedIds.has(contractor.id) !== (assignmentFilter === "ASIGNADOS")) return false;
+    }
     if (ageFilter > 0 && !(contractor.contractStatus === "ACTIVO" &&
       contractor.contractStartDate && addCalendarMonthsIso(contractor.contractStartDate, ageFilter) <= today)) return false;
     return context.roleCode !== "DIRECTOR" || onboardingFilter === "TODOS" ||
@@ -5230,6 +5335,7 @@ function Staff({
   const selectStatus = (status: ContractStatusFilter) => {
     setPendingOnly(false);
     setStatusFilter(status);
+    if (status !== "ACTIVO") setAssignmentFilter("TODOS");
     if (status !== "ACTIVO") setAgeFilter(0);
   };
 
@@ -5245,6 +5351,12 @@ function Staff({
     setStatusFilter(next ? "TODOS" : "ACTIVO");
     setAgeFilter(0);
     setOnboardingFilter("TODOS");
+    setAssignmentFilter("TODOS");
+  };
+  const selectAssignment = (filter: AssignmentFilter) => {
+    setPendingOnly(false);
+    setStatusFilter("ACTIVO");
+    setAssignmentFilter(filter);
   };
   const selectOnboarding = (status: OnboardingFilter) => {
     if (pendingOnly) {
@@ -5254,7 +5366,7 @@ function Staff({
     setOnboardingFilter(status);
   };
   return (
-    <Page>
+    <Page onRefresh={() => { void onRefreshAssignments().catch((cause) => showMessage("No fue posible actualizar", errorMessage(cause))); }}>
       <View style={styles.between}>
         <View style={styles.flex}>
           <Text style={styles.eyebrow}>BASE DE TALENTO</Text>
@@ -5299,6 +5411,27 @@ function Staff({
             </View>
           </View>
           <View style={styles.staffFilterGroup}>
+            <Text style={styles.staffFilterLabel}>Asignación de hoy</Text>
+            <View style={styles.staffFilterRow}>
+              {(["TODOS", "ASIGNADOS", "SIN_ASIGNACION"] as AssignmentFilter[]).map((filter) => (
+                <Pressable
+                  key={filter}
+                  disabled={filter !== "TODOS" && !currentAssignments}
+                  style={[styles.staffFilterChip, filter !== "TODOS" && !currentAssignments && { opacity: 0.5 }, assignmentFilter === filter && !pendingOnly && styles.staffFilterChipActive]}
+                  onPress={() => selectAssignment(filter)}
+                >
+                  <Text style={[styles.staffFilterChipText, assignmentFilter === filter && !pendingOnly && styles.staffFilterChipTextActive]}>
+                    {filter === "TODOS" ? "Todos" : filter === "ASIGNADOS" ? "Asignados hoy" : "Sin asignación hoy"}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            {!currentAssignments && <>
+              <Text style={styles.caption}>{assignmentsLoading ? "Consultando asignaciones..." : "No fue posible consultar las asignaciones de hoy."}</Text>
+              {!assignmentsLoading && <SecondaryButton label="Reintentar" icon="refresh-outline" onPress={() => { void onRefreshAssignments().catch(() => {}); }} />}
+            </>}
+          </View>
+          <View style={styles.staffFilterGroup}>
             <Text style={styles.staffFilterLabel}>Antigüedad del contrato activo</Text>
             <View style={styles.staffFilterRow}>
               {([0, 3, 6, 12] as ContractAgeFilter[]).map((months) => (
@@ -5341,9 +5474,11 @@ function Staff({
       {visible.length === 0 ? (
         <EmptyState
           icon="people-outline"
-          text={pendingOnly || statusFilter !== "TODOS" || ageFilter > 0 || onboardingFilter !== "TODOS"
-            ? "No hay contratistas que cumplan los filtros seleccionados."
-            : "No encontramos contratistas."}
+          text={assignmentFilter !== "TODOS" && !currentAssignments
+            ? assignmentsLoading ? "Consultando asignaciones de hoy..." : "No fue posible consultar las asignaciones de hoy. Reintenta la carga."
+            : pendingOnly || statusFilter !== "TODOS" || ageFilter > 0 || onboardingFilter !== "TODOS" || assignmentFilter !== "TODOS"
+              ? "No hay contratistas que cumplan los filtros seleccionados."
+              : "No encontramos contratistas."}
         />
       ) : visible.map((contractor) => (
         <Pressable key={contractor.id} style={styles.card} onPress={() => onOpen(contractor.id)}>
@@ -10905,12 +11040,13 @@ function StatusPill({ good, text, neutral = false }: { good: boolean; text: stri
   return <View style={[styles.pill, { backgroundColor: background }]}><Text style={[styles.pillText, { color }]}>{text}</Text></View>;
 }
 
-function Kpi({ value, label, icon }: { value: string; label: string; icon: IconName }) {
+function Kpi({ value, label, icon, detail }: { value: string; label: string; icon: IconName; detail?: string }) {
   return (
     <View style={styles.kpi}>
       <Ionicons name={icon} size={21} color={C.navy} />
       <Text style={styles.kpiValue}>{value}</Text>
       <Text style={styles.caption}>{label}</Text>
+      {detail && <Text style={styles.caption}>{detail}</Text>}
     </View>
   );
 }
@@ -11062,10 +11198,10 @@ const styles = StyleSheet.create({
   auditEntry: { flexDirection: "row", alignItems: "flex-start", gap: 9, marginTop: 12 },
   auditDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: C.orange, marginTop: 7 },
   rowActions: { flexDirection: "row", gap: 10 },
-  kpiRow: { flexDirection: "row", gap: 10 },
+  kpiRow: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
   clientKpiGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
   clientKpiCell: { flexBasis: 130, flexGrow: 1 },
-  kpi: { flex: 1, minHeight: 105, borderRadius: 17, padding: 13, backgroundColor: C.white, borderWidth: 1, borderColor: C.line, gap: 5 },
+  kpi: { flexBasis: 145, flexGrow: 1, minHeight: 105, borderRadius: 17, padding: 13, backgroundColor: C.white, borderWidth: 1, borderColor: C.line, gap: 5 },
   kpiValue: { color: C.ink, fontSize: 22, fontWeight: "900", fontVariant: ["tabular-nums"] },
   card: { backgroundColor: C.white, borderRadius: 18, padding: 14, gap: 11, borderWidth: 1, borderColor: C.line },
   centerCard: { minHeight: 120, backgroundColor: C.white, borderRadius: 18, padding: 18, borderWidth: 1, borderColor: C.line, alignItems: "center", justifyContent: "center" },
