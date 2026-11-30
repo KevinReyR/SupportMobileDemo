@@ -5277,6 +5277,11 @@ function Staff({
   type ContractAgeFilter = 0 | 3 | 6 | 12;
   type OnboardingFilter = "TODOS" | ContractorOnboardingStatus;
   type AssignmentFilter = "TODOS" | "ASIGNADOS" | "SIN_ASIGNACION";
+  type FilterMenu = "CONTRATO" | "ASIGNACION" | "ANTIGUEDAD" | "ONBOARDING";
+  const contractOptions: ContractStatusFilter[] = ["TODOS", "ACTIVO", "INACTIVO"];
+  const assignmentOptions: AssignmentFilter[] = ["TODOS", "ASIGNADOS", "SIN_ASIGNACION"];
+  const ageOptions: ContractAgeFilter[] = [0, 3, 6, 12];
+  const onboardingOptions: OnboardingFilter[] = ["TODOS", "NO_ENVIADO", "INVITADO", "DATOS_ENVIADOS", "FIRMADO", "VENCIDO", "REBOTADO"];
   const onboardingLabels: Record<ContractorOnboardingStatus, string> = {
     NO_ENVIADO: "No enviado", INVITADO: "Invitado", DATOS_ENVIADOS: "Datos enviados",
     FIRMADO: "Firmado", VENCIDO: "Vencido", REBOTADO: "Correo rebotado",
@@ -5287,6 +5292,7 @@ function Staff({
   const [ageFilter, setAgeFilter] = useState<ContractAgeFilter>(0);
   const [onboardingFilter, setOnboardingFilter] = useState<OnboardingFilter>("TODOS");
   const [assignmentFilter, setAssignmentFilter] = useState<AssignmentFilter>("TODOS");
+  const [openFilter, setOpenFilter] = useState<FilterMenu | null>(null);
   const [onboardingStatuses, setOnboardingStatuses] = useState<Record<number, ContractorOnboardingStatus> | null>(null);
   const [onboardingLoading, setOnboardingLoading] = useState(false);
   const [onboardingError, setOnboardingError] = useState("");
@@ -5394,83 +5400,111 @@ function Staff({
       <Input icon="search-outline" value={query} onChangeText={setQuery} placeholder="Nombre, cédula, teléfono o correo" />
       {showQuickFilters && (
         <View style={styles.staffFilters}>
-          <View style={styles.staffFilterGroup}>
-            <Text style={styles.staffFilterLabel}>Estado del contrato</Text>
-            <View style={styles.staffFilterRow}>
-              {(["TODOS", "ACTIVO", "INACTIVO"] as ContractStatusFilter[]).map((status) => (
-                <Pressable
-                  key={status}
-                  style={[styles.staffFilterChip, statusFilter === status && !pendingOnly && styles.staffFilterChipActive]}
-                  onPress={() => selectStatus(status)}
-                >
-                  <Text style={[styles.staffFilterChipText, statusFilter === status && !pendingOnly && styles.staffFilterChipTextActive]}>
-                    {status === "TODOS" ? "Todos" : status}
-                  </Text>
-                </Pressable>
-              ))}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Estado del contrato: ${pendingOnly ? "Pendientes" : statusFilter === "TODOS" ? "Todos" : statusFilter === "ACTIVO" ? "Activos" : "Inactivos"}`}
+            style={[styles.staffFilterButton, (statusFilter !== "TODOS" || pendingOnly) && styles.staffFilterButtonActive]}
+            onPress={() => setOpenFilter("CONTRATO")}
+          >
+            <Ionicons name="shield-checkmark-outline" size={17} color={C.navy} />
+            <View style={styles.flex}>
+              <Text style={styles.staffFilterLabel}>Contrato</Text>
+              <Text style={styles.staffFilterValue} numberOfLines={2}>
+                {pendingOnly ? "Pendientes" : statusFilter === "TODOS" ? "Todos" : statusFilter === "ACTIVO" ? "Activos" : "Inactivos"}
+              </Text>
             </View>
-          </View>
-          <View style={styles.staffFilterGroup}>
-            <Text style={styles.staffFilterLabel}>Asignación de hoy</Text>
-            <View style={styles.staffFilterRow}>
-              {(["TODOS", "ASIGNADOS", "SIN_ASIGNACION"] as AssignmentFilter[]).map((filter) => (
-                <Pressable
-                  key={filter}
-                  disabled={filter !== "TODOS" && !currentAssignments}
-                  style={[styles.staffFilterChip, filter !== "TODOS" && !currentAssignments && { opacity: 0.5 }, assignmentFilter === filter && !pendingOnly && styles.staffFilterChipActive]}
-                  onPress={() => selectAssignment(filter)}
-                >
-                  <Text style={[styles.staffFilterChipText, assignmentFilter === filter && !pendingOnly && styles.staffFilterChipTextActive]}>
-                    {filter === "TODOS" ? "Todos" : filter === "ASIGNADOS" ? "Asignados hoy" : "Sin asignación hoy"}
-                  </Text>
-                </Pressable>
-              ))}
+            <Ionicons name="chevron-down" size={15} color={C.muted} />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Asignación de hoy: ${assignmentFilter === "TODOS" ? "Todas" : assignmentFilter === "ASIGNADOS" ? "Asignados hoy" : "Sin asignación hoy"}`}
+            disabled={!currentAssignments && assignmentFilter === "TODOS"}
+            style={[styles.staffFilterButton, assignmentFilter !== "TODOS" && styles.staffFilterButtonActive, !currentAssignments && assignmentFilter === "TODOS" && styles.staffFilterButtonDisabled]}
+            onPress={() => setOpenFilter("ASIGNACION")}
+          >
+            <Ionicons name="today-outline" size={17} color={C.navy} />
+            <View style={styles.flex}>
+              <Text style={styles.staffFilterLabel}>Asignación hoy</Text>
+              <Text style={styles.staffFilterValue} numberOfLines={2}>
+                {assignmentFilter === "TODOS" ? "Todas" : assignmentFilter === "ASIGNADOS" ? "Asignados hoy" : "Sin asignación hoy"}
+              </Text>
             </View>
-            {!currentAssignments && <>
-              <Text style={styles.caption}>{assignmentsLoading ? "Consultando asignaciones..." : "No fue posible consultar las asignaciones de hoy."}</Text>
-              {!assignmentsLoading && <SecondaryButton label="Reintentar" icon="refresh-outline" onPress={() => { void onRefreshAssignments().catch(() => {}); }} />}
-            </>}
-          </View>
-          <View style={styles.staffFilterGroup}>
-            <Text style={styles.staffFilterLabel}>Antigüedad del contrato activo</Text>
-            <View style={styles.staffFilterRow}>
-              {([0, 3, 6, 12] as ContractAgeFilter[]).map((months) => (
-                <Pressable
-                  key={months}
-                  style={[styles.staffFilterChip, ageFilter === months && !pendingOnly && styles.staffFilterChipActive]}
-                  onPress={() => selectAge(months)}
-                >
-                  <Text style={[styles.staffFilterChipText, ageFilter === months && !pendingOnly && styles.staffFilterChipTextActive]}>
-                    {months === 0 ? "Todas" : `+ ${months} Meses`}
-                  </Text>
-                </Pressable>
-              ))}
+            <Ionicons name="chevron-down" size={15} color={C.muted} />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Antigüedad del contrato activo: ${ageFilter === 0 ? "Todas" : `Más de ${ageFilter} meses`}`}
+            style={[styles.staffFilterButton, ageFilter > 0 && styles.staffFilterButtonActive]}
+            onPress={() => setOpenFilter("ANTIGUEDAD")}
+          >
+            <Ionicons name="time-outline" size={17} color={C.navy} />
+            <View style={styles.flex}>
+              <Text style={styles.staffFilterLabel}>Antigüedad</Text>
+              <Text style={styles.staffFilterValue} numberOfLines={2}>{ageFilter === 0 ? "Todas" : `+ ${ageFilter} meses`}</Text>
             </View>
-          </View>
-          {context.roleCode === "DIRECTOR" && <View style={styles.staffFilterGroup}>
-            <Text style={styles.staffFilterLabel}>Estado del onboarding</Text>
-            {onboardingLoading && <Text style={styles.caption}>Cargando estados...</Text>}
-            <View style={styles.staffFilterRow}>
-              {(["TODOS", "NO_ENVIADO", "INVITADO", "DATOS_ENVIADOS", "FIRMADO", "VENCIDO", "REBOTADO"] as OnboardingFilter[]).map((status) => (
-                <Pressable
-                  key={status}
-                  disabled={onboardingLoading || Boolean(onboardingError)}
-                  style={[styles.staffFilterChip, onboardingFilter === status && !pendingOnly && styles.staffFilterChipActive]}
-                  onPress={() => selectOnboarding(status)}
-                >
-                  <Text style={[styles.staffFilterChipText, onboardingFilter === status && !pendingOnly && styles.staffFilterChipTextActive]}>
-                    {status === "TODOS" ? "Todos" : onboardingLabels[status]}
-                  </Text>
-                </Pressable>
-              ))}
+            <Ionicons name="chevron-down" size={15} color={C.muted} />
+          </Pressable>
+          {context.roleCode === "DIRECTOR" && <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Estado del onboarding: ${onboardingFilter === "TODOS" ? "Todos" : onboardingLabels[onboardingFilter]}`}
+            disabled={onboardingLoading || Boolean(onboardingError)}
+            style={[styles.staffFilterButton, onboardingFilter !== "TODOS" && styles.staffFilterButtonActive, (onboardingLoading || Boolean(onboardingError)) && styles.staffFilterButtonDisabled]}
+            onPress={() => setOpenFilter("ONBOARDING")}
+          >
+            <Ionicons name="mail-outline" size={17} color={C.navy} />
+            <View style={styles.flex}>
+              <Text style={styles.staffFilterLabel}>Onboarding</Text>
+              <Text style={styles.staffFilterValue} numberOfLines={2}>
+                {onboardingFilter === "TODOS" ? "Todos" : onboardingLabels[onboardingFilter]}
+              </Text>
             </View>
-            {!!onboardingError && <>
-              <Text accessibilityRole="alert" style={{ color: C.red }}>No fue posible cargar los estados de onboarding: {onboardingError}</Text>
-              <SecondaryButton label="Reintentar" icon="refresh-outline" onPress={() => setOnboardingRetry((value) => value + 1)} />
-            </>}
-          </View>}
+            <Ionicons name="chevron-down" size={15} color={C.muted} />
+          </Pressable>}
         </View>
       )}
+      {showQuickFilters && !currentAssignments && <View style={styles.staffFilterNotice}>
+        <Text style={styles.caption}>{assignmentsLoading ? "Consultando asignaciones de hoy..." : "No fue posible consultar las asignaciones de hoy."}</Text>
+        {!assignmentsLoading && <Pressable onPress={() => { void onRefreshAssignments().catch(() => {}); }}><Text style={styles.staffFilterRetry}>Reintentar</Text></Pressable>}
+      </View>}
+      {context.roleCode === "DIRECTOR" && (onboardingLoading || Boolean(onboardingError)) && <View style={styles.staffFilterNotice}>
+        <Text style={styles.caption}>{onboardingLoading ? "Cargando estados de onboarding..." : `No fue posible cargar los estados de onboarding: ${onboardingError}`}</Text>
+        {!!onboardingError && <Pressable onPress={() => setOnboardingRetry((value) => value + 1)}><Text style={styles.staffFilterRetry}>Reintentar</Text></Pressable>}
+      </View>}
+      <DropdownModal
+        visible={openFilter === "CONTRATO"}
+        title="Estado del contrato"
+        options={contractOptions.map((status, id) => ({ id, name: status === "TODOS" ? "Todos" : status === "ACTIVO" ? "Activos" : "Inactivos" }))}
+        selectedId={pendingOnly ? -1 : contractOptions.indexOf(statusFilter)}
+        onClose={() => setOpenFilter(null)}
+        onSelect={(id) => { selectStatus(contractOptions[id]); setOpenFilter(null); }}
+      />
+      <DropdownModal
+        visible={openFilter === "ASIGNACION"}
+        title="Asignación de hoy"
+        options={assignmentOptions.filter((filter) => filter === "TODOS" || currentAssignments).map((filter) => ({
+          id: assignmentOptions.indexOf(filter),
+          name: filter === "TODOS" ? "Todas" : filter === "ASIGNADOS" ? "Asignados hoy" : "Sin asignación hoy",
+        }))}
+        selectedId={assignmentOptions.indexOf(assignmentFilter)}
+        onClose={() => setOpenFilter(null)}
+        onSelect={(id) => { selectAssignment(assignmentOptions[id]); setOpenFilter(null); }}
+      />
+      <DropdownModal
+        visible={openFilter === "ANTIGUEDAD"}
+        title="Antigüedad del contrato activo"
+        options={ageOptions.map((months, id) => ({ id, name: months === 0 ? "Todas" : `+ ${months} meses` }))}
+        selectedId={ageOptions.indexOf(ageFilter)}
+        onClose={() => setOpenFilter(null)}
+        onSelect={(id) => { selectAge(ageOptions[id]); setOpenFilter(null); }}
+      />
+      {context.roleCode === "DIRECTOR" && <DropdownModal
+        visible={openFilter === "ONBOARDING"}
+        title="Estado del onboarding"
+        options={onboardingOptions.map((status, id) => ({ id, name: status === "TODOS" ? "Todos" : onboardingLabels[status] }))}
+        selectedId={onboardingOptions.indexOf(onboardingFilter)}
+        onClose={() => setOpenFilter(null)}
+        onSelect={(id) => { selectOnboarding(onboardingOptions[id]); setOpenFilter(null); }}
+      />}
       {visible.length === 0 ? (
         <EmptyState
           icon="people-outline"
@@ -11224,14 +11258,14 @@ const styles = StyleSheet.create({
   operationFilterChipText: { color: C.orange, fontSize: 10, fontWeight: "800" },
   pendingContractorsCard: { borderRadius: 17, padding: 14, flexDirection: "row", alignItems: "center", gap: 11, backgroundColor: C.orangeBg, borderWidth: 1, borderColor: "#FFD4C4" },
   pendingContractorsTitle: { color: C.orange, fontSize: 13, fontWeight: "800" },
-  staffFilters: { gap: 12, padding: 13, borderRadius: 17, backgroundColor: C.white, borderWidth: 1, borderColor: C.line },
-  staffFilterGroup: { gap: 7 },
-  staffFilterLabel: { color: C.muted, fontSize: 10, fontWeight: "800", textTransform: "uppercase" },
-  staffFilterRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  staffFilterChip: { minHeight: 34, paddingHorizontal: 12, borderRadius: 99, alignItems: "center", justifyContent: "center", backgroundColor: "#F8FAFF", borderWidth: 1, borderColor: C.line },
-  staffFilterChipActive: { backgroundColor: C.navy, borderColor: C.navy },
-  staffFilterChipText: { color: C.navy, fontSize: 10, fontWeight: "800" },
-  staffFilterChipTextActive: { color: C.white },
+  staffFilters: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  staffFilterButton: { flexBasis: 145, flexGrow: 1, minHeight: 58, flexDirection: "row", alignItems: "center", gap: 9, paddingHorizontal: 11, borderRadius: 14, backgroundColor: C.white, borderWidth: 1, borderColor: C.line },
+  staffFilterButtonActive: { backgroundColor: C.blueBg, borderColor: "#CED9F6" },
+  staffFilterButtonDisabled: { opacity: 0.55 },
+  staffFilterLabel: { color: C.muted, fontSize: 9, fontWeight: "800", textTransform: "uppercase" },
+  staffFilterValue: { color: C.navy, fontSize: 11, lineHeight: 14, fontWeight: "800", marginTop: 2 },
+  staffFilterNotice: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 },
+  staffFilterRetry: { color: C.navy, fontSize: 11, fontWeight: "800" },
   heroCard: { backgroundColor: C.white, borderRadius: 20, padding: 18, gap: 18, borderWidth: 1, borderColor: C.line },
   summaryRow: { flexDirection: "row", paddingTop: 14, borderTopWidth: 1, borderTopColor: C.line },
   miniStat: { flex: 1, alignItems: "center" },
