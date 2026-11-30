@@ -15,6 +15,7 @@ import type {
   ClientContractor,
   ContractStatus,
   Contractor,
+  ContractorOnboardingStatus,
   ContractorContractSignatureEvidence,
   ContractorOnboardingForm,
   ContractorOnboardingContract,
@@ -140,6 +141,7 @@ function effectiveContract(rows: any[]) {
       durationDays: inclusiveContractDays(terminated.start_date, terminated.end_date),
     } : null,
     status: current ? "ACTIVO" as ContractStatus : pending ? "PENDIENTE" as ContractStatus : "INACTIVO" as ContractStatus,
+    onboardingContractId: displayed?.id ?? null,
     startDate: displayed?.start_date ?? null,
     typeId: displayed?.contract_type ?? null,
     typeName: cleanText(firstRelation<any>(displayed?.contract_type_ref)?.name) || "Sin tipo",
@@ -398,6 +400,40 @@ export async function loadContractorLastOperations(
   }));
 }
 
+export async function loadContractorOnboardingStatuses(
+  contractIds: number[],
+): Promise<Record<number, ContractorOnboardingStatus>> {
+  const statuses: Record<number, ContractorOnboardingStatus> = {};
+  const uniqueIds = [...new Set(contractIds)];
+  for (let offset = 0; offset < uniqueIds.length; offset += 50) {
+    const batch = uniqueIds.slice(offset, offset + 50);
+    let page = 0;
+    while (true) {
+      const result = await supabase.from("contractor_onboarding_invites")
+        .select("id,contractor_contract_id,status,expires_at,email_bounced_at,created_at")
+        .in("contractor_contract_id", batch)
+        .or("email_send_status.is.null,email_send_status.eq.ACCEPTED")
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .range(page * 1000, page * 1000 + 999);
+      fail(result.error);
+      const rows = result.data ?? [];
+      for (const invite of rows) {
+        const contractId = Number(invite.contractor_contract_id);
+        if (statuses[contractId]) continue;
+        statuses[contractId] = invite.status === "SUBMITTED" ? "FIRMADO"
+          : invite.status === "DATA_SUBMITTED" ? "DATOS_ENVIADOS"
+          : invite.email_bounced_at ? "REBOTADO"
+          : invite.status === "EXPIRED" || new Date(`${invite.expires_at}-05:00`).getTime() < Date.now() ? "VENCIDO"
+          : "INVITADO";
+      }
+      if (rows.length < 1000 || batch.every((id) => statuses[id])) break;
+      page += 1;
+    }
+  }
+  return statuses;
+}
+
 export async function loadAppData(context: UserContext, performanceTrace?: PerformanceTrace): Promise<AppData> {
   const operationsQuery = () => loadInitialOperations();
   const common = await Promise.all([
@@ -515,6 +551,7 @@ export async function loadAppData(context: UserContext, performanceTrace?: Perfo
         terminationSummary: latestContract.terminationSummary,
         active: latestContract.status === "ACTIVO",
         contractStatus: latestContract.status,
+        onboardingContractId: latestContract.onboardingContractId,
         contractStartDate: latestContract.startDate,
         contractTypeId: latestContract.typeId,
         contractTypeName: latestContract.typeName,
@@ -738,6 +775,7 @@ export async function loadContractorProfile(contractorId: number): Promise<Contr
     terminationSummary: contract.terminationSummary,
     active: contractStatus === "ACTIVO",
     contractStatus,
+    onboardingContractId: contract.onboardingContractId,
     contractStartDate: contract.startDate,
     contractTypeId: contract.typeId,
     contractTypeName: contract.typeName,

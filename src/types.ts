@@ -14,6 +14,8 @@ export interface NamedRecord {
 }
 
 export type ContractStatus = "ACTIVO" | "PENDIENTE" | "INACTIVO" | "PROGRAMADO";
+export type ContractorOnboardingStatus =
+  | "NO_ENVIADO" | "INVITADO" | "DATOS_ENVIADOS" | "FIRMADO" | "VENCIDO" | "REBOTADO";
 export type WorkwearMovementType = "ENTREGA" | "DEVOLUCION" | "BAJA";
 
 export type ContractorNoveltyType = "INCAPACIDAD" | "PERMISO" | "LICENCIA" | "ASISTENCIA" | "VACACIONES";
@@ -204,6 +206,7 @@ export interface Contractor {
   } | null;
   active: boolean;
   contractStatus: ContractStatus;
+  onboardingContractId: number | null;
   contractStartDate: string | null;
   contractTypeId: number | null;
   contractTypeName: string;
