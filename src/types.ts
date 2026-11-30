@@ -752,6 +752,7 @@ export interface AppData {
   operationHistoryExpanded: boolean;
   requests: PersonnelRequest[];
   contractors: Contractor[];
+  todayAssignments: TodayAssignmentSnapshot | null;
   clientContractors: ClientContractor[];
   areas: (NamedRecord & { clientId: number })[];
   shifts: (NamedRecord & { areaId: number })[];
@@ -762,4 +763,9 @@ export interface AppData {
   contractorDocumentTypes: NamedRecord[];
   contractTypes: NamedRecord[];
   users: AdminUser[];
+}
+
+export interface TodayAssignmentSnapshot {
+  date: string;
+  contractorIds: number[];
 }

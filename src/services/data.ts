@@ -39,6 +39,7 @@ import type {
   ShiftAssignmentCheck,
   StatisticsContractorOption,
   StatisticsSummary,
+  TodayAssignmentSnapshot,
   UserContext,
   WorkwearMovement,
   WorkwearMovementType,
@@ -400,6 +401,16 @@ export async function loadContractorLastOperations(
   }));
 }
 
+export async function loadTodayContractorAssignments(): Promise<TodayAssignmentSnapshot> {
+  const result = await supabase.rpc("get_today_contractor_assignments").single();
+  fail(result.error);
+  const row = result.data as { assignment_date: string; contractor_ids: number[] };
+  return {
+    date: row.assignment_date,
+    contractorIds: (row.contractor_ids ?? []).map(Number),
+  };
+}
+
 export async function loadContractorOnboardingStatuses(
   contractIds: number[],
 ): Promise<Record<number, ContractorOnboardingStatus>> {
@@ -454,10 +465,13 @@ export async function loadAppData(context: UserContext, performanceTrace?: Perfo
     supabase.from("contractor_document_types").select("id,name,code").eq("is_active", true).order("name"),
     supabase.from("contract_type").select("id,name").order("id"),
     supabase.from("service_unit_type").select("id,name").eq("is_active", true).order("name"),
+    context.roleCode === "DIRECTOR" || context.roleCode === "COORDINATOR"
+      ? loadTodayContractorAssignments().catch(() => null)
+      : Promise.resolve(null),
   ]);
 
   common.forEach((result, index) => {
-    if (index !== 2) fail((result as any).error);
+    if (index !== 2 && index !== 12) fail((result as any).error);
   });
 
   const initialOperations = common[2] as InitialOperationsLoad;
@@ -643,6 +657,7 @@ export async function loadAppData(context: UserContext, performanceTrace?: Perfo
     operationHistoryExpanded: false,
     requests,
     contractors,
+    todayAssignments: common[12] as TodayAssignmentSnapshot | null,
     clientContractors,
     areas: (common[4].data ?? []).map((area: any) => ({
       id: area.id,
