@@ -61,6 +61,7 @@ import {
   loadAdminPayroll,
   loadAppData,
   loadContractorLastOperations,
+  loadContractorOnboardingStatuses,
   loadClientContractorProfile,
   loadClientContractorHistory,
   loadContractorDocuments,
@@ -137,6 +138,7 @@ import type {
   Assignment,
   ClientContractor,
   Contractor,
+  ContractorOnboardingStatus,
   ContractorDocument,
   ContractorHistory,
   ContractorNovelty,
@@ -5177,10 +5179,37 @@ function Staff({
 }) {
   type ContractStatusFilter = "TODOS" | "ACTIVO" | "INACTIVO";
   type ContractAgeFilter = 0 | 3 | 6 | 12;
+  type OnboardingFilter = "TODOS" | ContractorOnboardingStatus;
+  const onboardingLabels: Record<ContractorOnboardingStatus, string> = {
+    NO_ENVIADO: "No enviado", INVITADO: "Invitado", DATOS_ENVIADOS: "Datos enviados",
+    FIRMADO: "Firmado", VENCIDO: "Vencido", REBOTADO: "Correo rebotado",
+  };
   const [query, setQuery] = useState("");
   const [pendingOnly, setPendingOnly] = useState(false);
-  const [statusFilter, setStatusFilter] = useState<ContractStatusFilter>("TODOS");
+  const [statusFilter, setStatusFilter] = useState<ContractStatusFilter>("ACTIVO");
   const [ageFilter, setAgeFilter] = useState<ContractAgeFilter>(0);
+  const [onboardingFilter, setOnboardingFilter] = useState<OnboardingFilter>("TODOS");
+  const [onboardingStatuses, setOnboardingStatuses] = useState<Record<number, ContractorOnboardingStatus> | null>(null);
+  const [onboardingLoading, setOnboardingLoading] = useState(false);
+  const [onboardingError, setOnboardingError] = useState("");
+  const [onboardingRetry, setOnboardingRetry] = useState(0);
+  const contractIdsKey = contractors.map((item) => item.onboardingContractId).filter((id) => id !== null).join(",");
+  useEffect(() => {
+    if (context.roleCode !== "DIRECTOR") return;
+    let cancelled = false;
+    setOnboardingLoading(true);
+    setOnboardingError("");
+    void loadContractorOnboardingStatuses(contractIdsKey ? contractIdsKey.split(",").map(Number) : [])
+      .then((statuses) => { if (!cancelled) setOnboardingStatuses(statuses); })
+      .catch((cause) => {
+        if (cancelled) return;
+        setOnboardingFilter("TODOS");
+        setOnboardingStatuses(null);
+        setOnboardingError(errorMessage(cause));
+      })
+      .finally(() => { if (!cancelled) setOnboardingLoading(false); });
+    return () => { cancelled = true; };
+  }, [context.roleCode, contractIdsKey, onboardingRetry]);
   const showQuickFilters = context.roleCode === "COORDINATOR" || context.roleCode === "DIRECTOR";
   const pendingCount = contractors.filter((contractor) => contractor.contractStatus === "PENDIENTE").length;
   const today = todayIso();
@@ -5192,33 +5221,37 @@ function Staff({
     if (!matchesQuery) return false;
     if (pendingOnly) return contractor.contractStatus === "PENDIENTE";
     if (statusFilter !== "TODOS" && contractor.contractStatus !== statusFilter) return false;
-    if (ageFilter === 0) return true;
-    return contractor.contractStatus === "ACTIVO" &&
-      Boolean(contractor.contractStartDate) &&
-      addCalendarMonthsIso(contractor.contractStartDate!, ageFilter) <= today;
+    if (ageFilter > 0 && !(contractor.contractStatus === "ACTIVO" &&
+      contractor.contractStartDate && addCalendarMonthsIso(contractor.contractStartDate, ageFilter) <= today)) return false;
+    return context.roleCode !== "DIRECTOR" || onboardingFilter === "TODOS" ||
+      (onboardingStatuses?.[contractor.onboardingContractId ?? -1] ?? "NO_ENVIADO") === onboardingFilter;
   });
 
   const selectStatus = (status: ContractStatusFilter) => {
     setPendingOnly(false);
     setStatusFilter(status);
-    if (status === "INACTIVO") setAgeFilter(0);
+    if (status !== "ACTIVO") setAgeFilter(0);
   };
 
   const selectAge = (months: ContractAgeFilter) => {
     setPendingOnly(false);
     setAgeFilter(months);
-    if (months > 0) setStatusFilter("ACTIVO");
+    if (months > 0 || pendingOnly) setStatusFilter("ACTIVO");
   };
 
   const togglePending = () => {
-    setPendingOnly((value) => {
-      const next = !value;
-      if (next) {
-        setStatusFilter("TODOS");
-        setAgeFilter(0);
-      }
-      return next;
-    });
+    const next = !pendingOnly;
+    setPendingOnly(next);
+    setStatusFilter(next ? "TODOS" : "ACTIVO");
+    setAgeFilter(0);
+    setOnboardingFilter("TODOS");
+  };
+  const selectOnboarding = (status: OnboardingFilter) => {
+    if (pendingOnly) {
+      setPendingOnly(false);
+      setStatusFilter("ACTIVO");
+    }
+    setOnboardingFilter(status);
   };
   return (
     <Page>
@@ -5281,12 +5314,34 @@ function Staff({
               ))}
             </View>
           </View>
+          {context.roleCode === "DIRECTOR" && <View style={styles.staffFilterGroup}>
+            <Text style={styles.staffFilterLabel}>Estado del onboarding</Text>
+            {onboardingLoading && <Text style={styles.caption}>Cargando estados...</Text>}
+            <View style={styles.staffFilterRow}>
+              {(["TODOS", "NO_ENVIADO", "INVITADO", "DATOS_ENVIADOS", "FIRMADO", "VENCIDO", "REBOTADO"] as OnboardingFilter[]).map((status) => (
+                <Pressable
+                  key={status}
+                  disabled={onboardingLoading || Boolean(onboardingError)}
+                  style={[styles.staffFilterChip, onboardingFilter === status && !pendingOnly && styles.staffFilterChipActive]}
+                  onPress={() => selectOnboarding(status)}
+                >
+                  <Text style={[styles.staffFilterChipText, onboardingFilter === status && !pendingOnly && styles.staffFilterChipTextActive]}>
+                    {status === "TODOS" ? "Todos" : onboardingLabels[status]}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            {!!onboardingError && <>
+              <Text accessibilityRole="alert" style={{ color: C.red }}>No fue posible cargar los estados de onboarding: {onboardingError}</Text>
+              <SecondaryButton label="Reintentar" icon="refresh-outline" onPress={() => setOnboardingRetry((value) => value + 1)} />
+            </>}
+          </View>}
         </View>
       )}
       {visible.length === 0 ? (
         <EmptyState
           icon="people-outline"
-          text={pendingOnly || statusFilter !== "TODOS" || ageFilter > 0
+          text={pendingOnly || statusFilter !== "TODOS" || ageFilter > 0 || onboardingFilter !== "TODOS"
             ? "No hay contratistas que cumplan los filtros seleccionados."
             : "No encontramos contratistas."}
         />
@@ -5299,6 +5354,9 @@ function Staff({
               <Text style={styles.caption}>CC {contractor.document}</Text>
               <Text style={styles.cardMeta}>{contractor.lastClient} ⋅ {contractor.lastArea}</Text>
               <Text style={styles.caption}>{formatDate(contractor.lastDate)}</Text>
+              {context.roleCode === "DIRECTOR" && onboardingStatuses && (
+                <Text style={styles.caption}>Onboarding: {onboardingLabels[onboardingStatuses[contractor.onboardingContractId ?? -1] ?? "NO_ENVIADO"]}</Text>
+              )}
             </View>
             <ContractStatusPill status={contractor.contractStatus} />
             <Ionicons name="chevron-forward" size={18} color={C.muted} />
