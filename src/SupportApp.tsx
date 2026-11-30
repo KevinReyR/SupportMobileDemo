@@ -5653,7 +5653,7 @@ function ContractorProfile({
 
 function ContractorOnboardingStatus({ contractorId }: { contractorId: number }) {
   const [status, setStatus] = useState("Cargando...");
-  const [bounce, setBounce] = useState<{ email: string; at: string; reason: string | null } | null>(null);
+  const [bounced, setBounced] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const refresh = useCallback(async () => {
@@ -5661,7 +5661,7 @@ function ContractorOnboardingStatus({ contractorId }: { contractorId: number }) 
       const contract = await supabase.from("contractor_contract").select("id").eq("contractor_id", contractorId).lte("start_date", todayIso()).order("start_date", { ascending: false }).order("id", { ascending: false }).limit(1).single();
       if (contract.error) throw contract.error;
       const result = await supabase.from("contractor_onboarding_invites")
-        .select("status,expires_at,email,email_bounced_at,email_bounce_reason")
+        .select("status,expires_at,email_bounced_at")
         .eq("contractor_contract_id", contract.data.id)
         .or("email_send_status.is.null,email_send_status.eq.ACCEPTED")
         .order("created_at", { ascending: false }).order("id", { ascending: false })
@@ -5669,14 +5669,14 @@ function ContractorOnboardingStatus({ contractorId }: { contractorId: number }) 
       if (result.error) throw result.error;
       const invite = result.data;
       setStatus(!invite ? "No enviado" : invite.status === "SUBMITTED" ? "Firmado" : invite.status === "EXPIRED" || new Date(invite.expires_at + "-05:00").getTime() < Date.now() ? "Vencido" : invite.status === "DATA_SUBMITTED" ? "Datos enviados" : "Invitado");
-      setBounce(invite?.email_bounced_at ? { email: invite.email, at: invite.email_bounced_at, reason: invite.email_bounce_reason } : null);
+      setBounced(Boolean(invite?.email_bounced_at));
       setError("");
     } catch (cause) { setError(errorMessage(cause)); }
   }, [contractorId]);
   useEffect(() => { void refresh(); }, [refresh]);
   return <FormCard title="Onboarding del contrato actual">
     <Text>{status}</Text>{!!error && <Text accessibilityRole="alert">{error}</Text>}
-    {bounce && <Notice icon="alert-circle-outline" tone="error" text={`Correo rebotado: ${bounce.email} · ${formatBogotaTimestamp(bounce.at)}${bounce.reason ? `\n${bounce.reason}` : ""}. Corrige el correo y reenvía la invitación.`} />}
+    {bounced && <Notice icon="alert-circle-outline" tone="error" text="Corrige el correo y reenvía la invitación." />}
     <SecondaryButton label="Actualizar estado" icon="refresh-outline" onPress={refresh} disabled={busy} />
     {status !== "Firmado" && <SecondaryButton label={busy ? "Enviando..." : "Enviar / reenviar onboarding"} icon="mail-outline" disabled={busy || status === "Cargando..."} onPress={async () => {
       setBusy(true); try { await sendContractorOnboardingEmail(contractorId); await refresh(); } catch (cause) { setError(errorMessage(cause)); } finally { setBusy(false); }
