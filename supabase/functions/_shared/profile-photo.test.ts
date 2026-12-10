@@ -13,7 +13,7 @@ Deno.test("edits selfie first with high fidelity and reference second", async ()
     assert(url === "https://api.openai.com/v1/images/edits", "edit endpoint");
     const form = init!.body as FormData;
     assert(form.get("input_fidelity") === "high", "high fidelity required");
-    assert(form.get("model") === "gpt-image-1.5", "compatible model");
+    assert(form.get("model") === "gpt-image-2.5-sunburst", "compatible model");
     const images = form.getAll("image[]") as File[];
     assert(images.length === 2 && images[0].name === "selfie.jpg", "selfie must be first");
     assert(images[1].name === "shirt-reference.png", "garment reference second");
