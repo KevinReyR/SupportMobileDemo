@@ -27,7 +27,7 @@ export async function createCorporateProfilePhoto(
   if (!apiKey) throw new Error("La foto institucional no esta configurada. Contacta al coordinador.");
 
   const form = new FormData();
-  form.set("model", "gpt-image-1.5");
+  form.set("model", "gpt-image-2.5-sunburst");
   form.set("input_fidelity", "high");
   form.set("quality", "high");
   form.set("size", "1024x1024");
