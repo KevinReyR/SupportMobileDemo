@@ -592,10 +592,17 @@ async function collectSignatureEvidence(): Promise<ContractorContractSignatureEv
   if (Platform.OS !== "web" || typeof navigator === "undefined") {
     throw new Error("La firma del contrato debe realizarse desde el enlace web.");
   }
-  const location = await new Promise<GeolocationPosition>((resolve, reject) => {
-    if (!navigator.geolocation) reject(new Error("Tu navegador no permite obtener ubicación."));
-    else navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, timeout: 15000 });
+  const locationResult = await new Promise<{ position: GeolocationPosition | null; status: ContractorContractSignatureEvidence["locationStatus"] }>((resolve) => {
+    if (!navigator.geolocation) return resolve({ position: null, status: "unavailable" });
+    navigator.geolocation.getCurrentPosition((position) => resolve({ position, status: "available" }), (error) => resolve({
+      position: null,
+      status: error.code === 1 ? "denied" : error.code === 3 ? "timeout" : "unavailable",
+    }), {
+      enableHighAccuracy: true,
+      timeout: 15000,
+    });
   });
+  const location = locationResult.position;
   const userAgent = navigator.userAgent || "";
   const fingerprint = await sha256Text([
     userAgent,
@@ -608,11 +615,12 @@ async function collectSignatureEvidence(): Promise<ContractorContractSignatureEv
     operatingSystem: detectOperatingSystem(userAgent),
     userAgent,
     deviceFingerprint: fingerprint,
-    location: {
+    locationStatus: locationResult.status,
+    ...(location ? { location: {
       latitude: location.coords.latitude,
       longitude: location.coords.longitude,
       accuracy: Number.isFinite(location.coords.accuracy) ? location.coords.accuracy : null,
-    },
+    } } : {}),
   };
 }
 
@@ -1490,7 +1498,7 @@ function PublicContractorOnboarding({ token }: { token: string }) {
     setSigning(true);
     setProgress(0, "Preparando firma");
     try {
-      setProgress(25, "Solicitando ubicación");
+      setProgress(25, "Consultando ubicación");
       const evidence = await collectSignatureEvidence();
       setProgress(55, "Firmando contrato");
       await signContractorOnboardingContract(token, signatureBase64, evidence);
@@ -1925,7 +1933,7 @@ function SignatureModal({
             <Notice icon="desktop-outline" text="La firma digital del contrato debe realizarse desde el formulario web." />
           )}
           <Notice icon="shield-checkmark-outline" text={acceptanceText} />
-          <Text style={styles.cardMeta}>Al confirmar se solicitará tu ubicación para adjuntarla como evidencia de firma.</Text>
+          <Text style={styles.cardMeta}>Al confirmar se solicitará tu ubicación como evidencia opcional. Si no la permites, podrás firmar igualmente.</Text>
           <View style={styles.rowActions}>
             <SecondaryButton label="Limpiar firma" icon="trash-outline" onPress={clear} disabled={saving || Platform.OS !== "web"} />
             <SecondaryButton label="Cancelar" icon="close-outline" onPress={onClose} disabled={saving} />

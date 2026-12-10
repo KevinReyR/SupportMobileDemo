@@ -701,11 +701,12 @@ Deno.serve(async (req) => {
         throw new Error("La firma no es valida.");
       }
       const evidence = (body?.evidence ?? {}) as EvidencePayload;
-      const latitude = Number(evidence.location?.latitude);
-      const longitude = Number(evidence.location?.longitude);
-      if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
-        throw new Error("Debes permitir la ubicacion para firmar el contrato.");
-      }
+      const latitude = evidence.location?.latitude == null ? null : Number(evidence.location.latitude);
+      const longitude = evidence.location?.longitude == null ? null : Number(evidence.location.longitude);
+      const hasLocation = latitude !== null && longitude !== null &&
+        Number.isFinite(latitude) && Number.isFinite(longitude) &&
+        latitude >= -90 && latitude <= 90 && longitude >= -180 && longitude <= 180;
+      const accuracy = evidence.location?.accuracy == null ? null : Number(evidence.location.accuracy);
 
       const { data: pendingContract, error: pendingError } = await serviceClient
         .from("contractor_contract_signatures")
@@ -729,8 +730,8 @@ Deno.serve(async (req) => {
         `Navegador: ${evidence.browser ?? "No disponible"}`,
         `Sistema operativo: ${evidence.operatingSystem ?? "No disponible"}`,
         `Huella dispositivo: ${evidence.deviceFingerprint ?? "No disponible"}`,
-        `Ubicacion: ${latitude}, ${longitude}`,
-        `Precision: ${Number.isFinite(Number(evidence.location?.accuracy)) ? `${evidence.location?.accuracy} m` : "No disponible"}`,
+        `Ubicacion: ${hasLocation ? `${latitude}, ${longitude}` : "No disponible (sin permiso o sin señal)"}`,
+        `Precision: ${hasLocation && accuracy !== null && Number.isFinite(accuracy) ? `${accuracy} m` : "No disponible"}`,
         CONTRACT_ACCEPTANCE_TEXT,
       ];
       const signedPdfBytes = pendingFile.original_name === INDEPENDENT_PENDING_NAME
@@ -765,9 +766,9 @@ Deno.serve(async (req) => {
           operating_system: evidence.operatingSystem ?? null,
           user_agent: userAgent,
           device_fingerprint: evidence.deviceFingerprint ?? null,
-          location_latitude: latitude,
-          location_longitude: longitude,
-          location_accuracy: Number.isFinite(Number(evidence.location?.accuracy)) ? Number(evidence.location?.accuracy) : null,
+          location_latitude: hasLocation ? latitude : null,
+          location_longitude: hasLocation ? longitude : null,
+          location_accuracy: hasLocation && accuracy !== null && Number.isFinite(accuracy) ? accuracy : null,
           evidence: {
             ...evidence,
             ipAddress,
