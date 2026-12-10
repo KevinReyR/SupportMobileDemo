@@ -48,8 +48,16 @@ export async function createCorporateProfilePhoto(
       signal: controller.signal,
     });
     if (!response.ok) {
-      // Never log selfies, credentials, or raw provider error bodies.
-      console.error("corporate_photo_edit_failed", { status: response.status, requestId: response.headers.get("x-request-id") });
+      // Keep diagnostics limited to provider metadata; never log images, prompts, or raw response bodies.
+      const body = await response.json().catch(() => null);
+      const providerError = body?.error;
+      console.error("corporate_photo_edit_failed", {
+        status: response.status,
+        requestId: response.headers.get("x-request-id"),
+        code: typeof providerError?.code === "string" ? providerError.code.slice(0, 80) : null,
+        type: typeof providerError?.type === "string" ? providerError.type.slice(0, 80) : null,
+        param: typeof providerError?.param === "string" ? providerError.param.slice(0, 80) : null,
+      });
       throw new Error(PHOTO_ERROR);
     }
     const result = await response.json();

@@ -588,14 +588,31 @@ async function sha256Text(value: string) {
   return Array.from(new Uint8Array(digest)).map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+class LocationRequiredError extends Error {}
+
 async function collectSignatureEvidence(): Promise<ContractorContractSignatureEvidence> {
   if (Platform.OS !== "web" || typeof navigator === "undefined") {
     throw new Error("La firma del contrato debe realizarse desde el enlace web.");
   }
   const location = await new Promise<GeolocationPosition>((resolve, reject) => {
-    if (!navigator.geolocation) reject(new Error("Tu navegador no permite obtener ubicación."));
-    else navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, timeout: 15000 });
+    if (!navigator.geolocation) {
+      reject(new LocationRequiredError("Debes activar la ubicación en tu dispositivo y permitirla en este navegador para firmar el contrato."));
+      return;
+    }
+    try {
+      navigator.geolocation.getCurrentPosition(resolve, (error) => {
+        const message = error.code === 1
+          ? "Debes permitir el acceso a tu ubicación para firmar el contrato. Activa el permiso de ubicación para este sitio en tu navegador y vuelve a intentarlo."
+          : "No pudimos obtener tu ubicación. Activa la ubicación de tu dispositivo, verifica el permiso de este sitio y vuelve a intentarlo.";
+        reject(new LocationRequiredError(message));
+      }, { enableHighAccuracy: true, timeout: 15000 });
+    } catch {
+      reject(new LocationRequiredError("Debes activar la ubicación y permitir el acceso a este sitio para firmar el contrato."));
+    }
   });
+  if (!Number.isFinite(location.coords.latitude) || !Number.isFinite(location.coords.longitude)) {
+    throw new LocationRequiredError("No pudimos obtener una ubicación válida. Verifica los permisos de ubicación y vuelve a intentarlo.");
+  }
   const userAgent = navigator.userAgent || "";
   const fingerprint = await sha256Text([
     userAgent,
@@ -1490,7 +1507,7 @@ function PublicContractorOnboarding({ token }: { token: string }) {
     setSigning(true);
     setProgress(0, "Preparando firma");
     try {
-      setProgress(25, "Solicitando ubicación");
+      setProgress(25, "Consultando ubicación");
       const evidence = await collectSignatureEvidence();
       setProgress(55, "Firmando contrato");
       await signContractorOnboardingContract(token, signatureBase64, evidence);
@@ -1499,7 +1516,7 @@ function PublicContractorOnboarding({ token }: { token: string }) {
       setSubmitted(true);
     } catch (cause) {
       setProgress(0, "");
-      showMessage("No fue posible firmar", errorMessage(cause));
+      showMessage(cause instanceof LocationRequiredError ? "Ubicación obligatoria" : "No fue posible firmar", errorMessage(cause));
     } finally {
       setSigning(false);
     }
@@ -1925,7 +1942,7 @@ function SignatureModal({
             <Notice icon="desktop-outline" text="La firma digital del contrato debe realizarse desde el formulario web." />
           )}
           <Notice icon="shield-checkmark-outline" text={acceptanceText} />
-          <Text style={styles.cardMeta}>Al confirmar se solicitará tu ubicación para adjuntarla como evidencia de firma.</Text>
+          <Text style={styles.cardMeta}>Para firmar debes activar la ubicación de tu dispositivo y permitir el acceso a este sitio. Al confirmar se solicitará el permiso.</Text>
           <View style={styles.rowActions}>
             <SecondaryButton label="Limpiar firma" icon="trash-outline" onPress={clear} disabled={saving || Platform.OS !== "web"} />
             <SecondaryButton label="Cancelar" icon="close-outline" onPress={onClose} disabled={saving} />
