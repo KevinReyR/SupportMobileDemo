@@ -17,7 +17,6 @@ Preserve the face and exposed neck exactly as photographed, including texture,
 imperfections, shadows and original proportions. Preserve the background and
 camera framing. Do not add accessories. Return one photorealistic edited selfie.`;
 
-// High input fidelity reduces unwanted edits; it does not guarantee pixel identity.
 export async function createCorporateProfilePhoto(
   templateBytes: Uint8Array,
   selfieBytes: Uint8Array,
@@ -28,7 +27,6 @@ export async function createCorporateProfilePhoto(
 
   const form = new FormData();
   form.set("model", "gpt-image-2.5-sunburst");
-  form.set("input_fidelity", "high");
   form.set("quality", "high");
   form.set("size", "1024x1024");
   form.set("output_format", "jpeg");

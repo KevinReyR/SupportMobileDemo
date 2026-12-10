@@ -5,14 +5,14 @@ function assert(value: unknown, message: string) {
   if (!value) throw new Error(message);
 }
 
-Deno.test("edits selfie first with high fidelity and reference second", async () => {
+Deno.test("edits selfie first without unsupported input fidelity and reference second", async () => {
   const jpeg = await new Image(1024, 1024).fill(0xffffffff).encodeJPEG(80);
   let binary = "";
   for (const byte of jpeg) binary += String.fromCharCode(byte);
   const fetcher = (async (url, init) => {
     assert(url === "https://api.openai.com/v1/images/edits", "edit endpoint");
     const form = init!.body as FormData;
-    assert(form.get("input_fidelity") === "high", "high fidelity required");
+    assert(!form.has("input_fidelity"), "unsupported input fidelity must be omitted");
     assert(form.get("model") === "gpt-image-2.5-sunburst", "compatible model");
     const images = form.getAll("image[]") as File[];
     assert(images.length === 2 && images[0].name === "selfie.jpg", "selfie must be first");
