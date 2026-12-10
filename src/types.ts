@@ -735,12 +735,11 @@ export interface ContractorContractSignatureEvidence {
   operatingSystem: string;
   userAgent: string;
   deviceFingerprint: string;
-  location?: {
+  location: {
     latitude: number;
     longitude: number;
     accuracy: number | null;
   };
-  locationStatus?: "available" | "denied" | "unavailable" | "timeout";
 }
 
 export interface AppData {

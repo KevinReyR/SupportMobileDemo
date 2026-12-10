@@ -706,6 +706,9 @@ Deno.serve(async (req) => {
       const hasLocation = latitude !== null && longitude !== null &&
         Number.isFinite(latitude) && Number.isFinite(longitude) &&
         latitude >= -90 && latitude <= 90 && longitude >= -180 && longitude <= 180;
+      if (!hasLocation) {
+        throw new Error("Debes activar la ubicación y permitir el acceso a este sitio para firmar el contrato.");
+      }
       const accuracy = evidence.location?.accuracy == null ? null : Number(evidence.location.accuracy);
 
       const { data: pendingContract, error: pendingError } = await serviceClient
@@ -730,8 +733,8 @@ Deno.serve(async (req) => {
         `Navegador: ${evidence.browser ?? "No disponible"}`,
         `Sistema operativo: ${evidence.operatingSystem ?? "No disponible"}`,
         `Huella dispositivo: ${evidence.deviceFingerprint ?? "No disponible"}`,
-        `Ubicacion: ${hasLocation ? `${latitude}, ${longitude}` : "No disponible (sin permiso o sin señal)"}`,
-        `Precision: ${hasLocation && accuracy !== null && Number.isFinite(accuracy) ? `${accuracy} m` : "No disponible"}`,
+        `Ubicacion: ${latitude}, ${longitude}`,
+        `Precision: ${accuracy !== null && Number.isFinite(accuracy) ? `${accuracy} m` : "No disponible"}`,
         CONTRACT_ACCEPTANCE_TEXT,
       ];
       const signedPdfBytes = pendingFile.original_name === INDEPENDENT_PENDING_NAME
@@ -766,9 +769,9 @@ Deno.serve(async (req) => {
           operating_system: evidence.operatingSystem ?? null,
           user_agent: userAgent,
           device_fingerprint: evidence.deviceFingerprint ?? null,
-          location_latitude: hasLocation ? latitude : null,
-          location_longitude: hasLocation ? longitude : null,
-          location_accuracy: hasLocation && accuracy !== null && Number.isFinite(accuracy) ? accuracy : null,
+          location_latitude: latitude,
+          location_longitude: longitude,
+          location_accuracy: accuracy !== null && Number.isFinite(accuracy) ? accuracy : null,
           evidence: {
             ...evidence,
             ipAddress,
