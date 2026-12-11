@@ -582,6 +582,11 @@ export interface DirectorDashboardDailyPoint {
   dischargedUnits: number;
 }
 
+export interface DirectorMonthlySale {
+  monthStart: string;
+  saleTotal: number;
+}
+
 export interface DirectorDashboardClient extends NamedRecord {
   saleTotal: number;
   costTotal: number;

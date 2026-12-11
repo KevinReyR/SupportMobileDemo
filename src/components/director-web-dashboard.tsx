@@ -21,6 +21,7 @@ import { DirectorReceivablesPanel, DirectorStatementCoverage, ReceivablesSnapsho
 
 import {
   loadDirectorDashboard,
+  loadDirectorMonthlySales,
   loadDirectorPayrollReport,
 } from "../services/data";
 import type {
@@ -28,6 +29,7 @@ import type {
   DirectorDashboardBreakdown,
   DirectorDashboardClient,
   DirectorDashboardDailyPoint,
+  DirectorMonthlySale,
   DirectorPayrollReport,
   DirectorPayrollRow,
 } from "../types";
@@ -435,6 +437,99 @@ function LineChart({
             );
           })}
       </Svg>
+    </View>
+  );
+}
+
+const compactMoney = (value: number) =>
+  `$${new Intl.NumberFormat("es-CO", {
+    notation: "compact",
+    maximumFractionDigits: 1,
+  }).format(value)}`;
+
+function MonthlySalesChart({ data }: { data: DirectorMonthlySale[] }) {
+  const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
+  const width = 960;
+  const height = 246;
+  const top = 20;
+  const plotHeight = 180;
+  const bottom = top + plotHeight;
+  const peak = Math.max(...data.map((row) => row.saleTotal), 0);
+  const power = peak > 0 ? 10 ** Math.floor(Math.log10(peak)) : 1;
+  const scale = [1, 2, 5, 10].find((factor) => factor * power >= peak) ?? 10;
+  const max = scale * power;
+  const selected = data.find((row) => row.monthStart === selectedMonth) ?? data[data.length - 1];
+  const monthName = (value: string, format: "short" | "long" = "short") =>
+    new Intl.DateTimeFormat("es-CO", { month: format, year: format === "long" ? "numeric" : undefined, timeZone: "UTC" })
+      .format(new Date(`${value}T00:00:00Z`));
+
+  return (
+    <View>
+      <View style={styles.monthlyChartRow}>
+        <View style={styles.monthlyAxis}>
+          {[1, 0.75, 0.5, 0.25, 0].map((fraction) => (
+            <Text key={fraction} style={styles.monthlyAxisText}>
+              {peak === 0 && fraction !== 0 ? "" : compactMoney(max * fraction)}
+            </Text>
+          ))}
+        </View>
+        <ScrollView horizontal showsHorizontalScrollIndicator style={styles.monthlyScroll}>
+          <Svg width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
+            {[0, 0.25, 0.5, 0.75, 1].map((fraction) => (
+              <Line
+                key={fraction}
+                x1={0}
+                x2={width}
+                y1={top + plotHeight * fraction}
+                y2={top + plotHeight * fraction}
+                stroke="#DDE5EF"
+                strokeDasharray={fraction === 1 ? undefined : "4 4"}
+              />
+            ))}
+            {data.map((row, index) => {
+              const x = index * 80 + 20;
+              const barHeight = row.saleTotal > 0 ? Math.max(3, (row.saleTotal / max) * plotHeight) : 2;
+              const active = selected?.monthStart === row.monthStart;
+              const partial = index === data.length - 1;
+              const label = monthName(row.monthStart);
+              return (
+                <G key={row.monthStart}>
+                  <Rect
+                    x={x}
+                    y={bottom - barHeight}
+                    width={40}
+                    height={barHeight}
+                    rx={4}
+                    fill={row.saleTotal === 0 ? "#B8C7D8" : active ? NAVY : partial ? CYAN : BLUE}
+                  />
+                  <SvgText x={x + 20} y={Math.max(13, bottom - barHeight - 7)} textAnchor="middle" fontSize="10" fontWeight="700" fill={INK}>
+                    {compactMoney(row.saleTotal)}
+                  </SvgText>
+                  <SvgText x={x + 20} y={226} textAnchor="middle" fontSize="12" fontWeight={active ? "700" : "500"} fill={active ? INK : MUTED}>
+                    {label.charAt(0).toUpperCase() + label.slice(1).replace(".", "")}{partial ? "*" : ""}
+                  </SvgText>
+                  <Rect
+                    x={index * 80}
+                    y={0}
+                    width={80}
+                    height={height}
+                    fill="transparent"
+                    onPress={() => setSelectedMonth(row.monthStart)}
+                    accessibilityLabel={`${monthName(row.monthStart, "long")}: ${money(row.saleTotal)}${partial ? ", parcial" : ""}`}
+                  />
+                </G>
+              );
+            })}
+          </Svg>
+        </ScrollView>
+      </View>
+      {selected ? (
+        <Text style={styles.monthlySelection}>
+          {monthName(selected.monthStart, "long")}: <Text style={styles.monthlySelectionValue}>{money(selected.saleTotal)}</Text>
+          {selected.monthStart === data[data.length - 1]?.monthStart ? " · parcial" : ""}
+        </Text>
+      ) : null}
+      <Text style={styles.monthlyNote}>* Mes en curso: parcial. Selecciona una barra para ver el importe exacto.</Text>
     </View>
   );
 }
@@ -1002,6 +1097,10 @@ export default function DirectorWebDashboard() {
   const [page, setPage] = useState<DashboardPage>("executive");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [report, setReport] = useState<DirectorDashboard | null>(null);
+  const [monthlySales, setMonthlySales] = useState<DirectorMonthlySale[] | null>(null);
+  const [monthlyLoading, setMonthlyLoading] = useState(true);
+  const [monthlyError, setMonthlyError] = useState("");
+  const [monthlyRetry, setMonthlyRetry] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [sortKey, setSortKey] = useState<ClientSortKey>("saleTotal");
@@ -1066,6 +1165,24 @@ export default function DirectorWebDashboard() {
   useEffect(() => {
     refresh();
   }, [refresh]);
+  useEffect(() => {
+    if (page !== "executive") return;
+    let cancelled = false;
+    setMonthlyLoading(true);
+    setMonthlyError("");
+    setMonthlySales(null);
+    loadDirectorMonthlySales({
+      clientId: Number(clientId) || null,
+      areaId: Number(areaId) || null,
+      operationType: operationType || null,
+    })
+      .then((rows) => { if (!cancelled) setMonthlySales(rows); })
+      .catch((cause) => {
+        if (!cancelled) setMonthlyError(cause instanceof Error ? cause.message : "No fue posible cargar las ventas mensuales.");
+      })
+      .finally(() => { if (!cancelled) setMonthlyLoading(false); });
+    return () => { cancelled = true; };
+  }, [areaId, clientId, monthlyRetry, operationType, page]);
   const refreshPayroll = useCallback(async () => {
     if (!startDate || !endDate || startDate > endDate) {
       setPayrollError("La fecha inicial no puede ser posterior a la fecha final.");
@@ -1652,6 +1769,25 @@ export default function DirectorWebDashboard() {
                 series={series.map((item) => item.payrollTotal)}
               />
             </View>
+            <Card
+              title="Ventas totales por mes"
+              subtitle={`Últimos 12 meses hasta ${dateLabel(today)}. Se aplican cliente, área y tipo de operación; las fechas Desde/Hasta no aplican.`}
+            >
+              {monthlyLoading ? (
+                <View style={styles.monthlyState}><ActivityIndicator color={BLUE} /><Text style={styles.stateText}>Cargando ventas mensuales…</Text></View>
+              ) : monthlyError ? (
+                <View style={styles.monthlyState}>
+                  <Text style={styles.errorText}>No fue posible cargar las ventas mensuales: {monthlyError}</Text>
+                  <Pressable accessibilityRole="button" onPress={() => setMonthlyRetry((value) => value + 1)} style={styles.retry}>
+                    <Text style={styles.retryText}>Reintentar</Text>
+                  </Pressable>
+                </View>
+              ) : monthlySales?.length ? (
+                <MonthlySalesChart data={monthlySales} />
+              ) : (
+                <Text style={styles.empty}>No hay datos mensuales disponibles.</Text>
+              )}
+            </Card>
             <View style={styles.twoColumns}>
               <Card
                 title="Venta, costo y margen por día"
@@ -2182,6 +2318,14 @@ const styles = StyleSheet.create({
   },
   retryText: { color: "#fff", fontWeight: "700" },
   kpiGrid: { flexDirection: "row", gap: 12, flexWrap: "wrap" },
+  monthlyChartRow: { flexDirection: "row", alignItems: "flex-start", width: "100%" },
+  monthlyAxis: { width: 73, height: 184, marginTop: 13, justifyContent: "space-between", alignItems: "flex-end", paddingRight: 8 },
+  monthlyAxisText: { color: MUTED, fontSize: 10 },
+  monthlyScroll: { flex: 1 },
+  monthlySelection: { color: INK, fontSize: 13, marginTop: 6, textTransform: "capitalize" },
+  monthlySelectionValue: { fontWeight: "800" },
+  monthlyNote: { color: MUTED, fontSize: 11, marginTop: 5 },
+  monthlyState: { minHeight: 200, alignItems: "center", justifyContent: "center", gap: 12 },
   kpiCard: {
     flex: 1,
     minWidth: 205,

@@ -39,6 +39,7 @@ import DirectorWebDashboard from "./components/director-web-dashboard";
 import { DirectorReceivablesPanel, DirectorStatementCoverage, ReceivablesSnapshot } from "./components/director-receivables";
 import { COLOMBIA_DEPARTMENTS, COLOMBIA_MUNICIPALITIES_BY_DEPARTMENT } from "./data/colombia-locations";
 import { buildCedulaPdfFromPhotos, buildPdfFromPhotos } from "./lib/cedula-pdf";
+import { exportContractors } from "./lib/contractor-export";
 import { supabase } from "./lib/supabase";
 import {
   cancelPersonnelRequest,
@@ -5314,6 +5315,7 @@ function Staff({
   const [onboardingLoading, setOnboardingLoading] = useState(false);
   const [onboardingError, setOnboardingError] = useState("");
   const [onboardingRetry, setOnboardingRetry] = useState(0);
+  const [downloading, setDownloading] = useState(false);
   const contractIdsKey = contractors.map((item) => item.onboardingContractId).filter((id) => id !== null).join(",");
   useEffect(() => {
     if (context.roleCode !== "DIRECTOR") return;
@@ -5387,6 +5389,17 @@ function Staff({
       setStatusFilter("ACTIVO");
     }
     setOnboardingFilter(status);
+  };
+  const downloadVisible = async () => {
+    if (downloading || visible.length === 0) return;
+    setDownloading(true);
+    try {
+      await exportContractors(visible, todayIso());
+    } catch (cause) {
+      showMessage("No fue posible descargar", errorMessage(cause));
+    } finally {
+      setDownloading(false);
+    }
   };
   return (
     <Page onRefresh={() => { void onRefreshAssignments().catch((cause) => showMessage("No fue posible actualizar", errorMessage(cause))); }}>
@@ -5486,6 +5499,14 @@ function Staff({
       {context.roleCode === "DIRECTOR" && (onboardingLoading || Boolean(onboardingError)) && <View style={styles.staffFilterNotice}>
         <Text style={styles.caption}>{onboardingLoading ? "Cargando estados de onboarding..." : `No fue posible cargar los estados de onboarding: ${onboardingError}`}</Text>
         {!!onboardingError && <Pressable onPress={() => setOnboardingRetry((value) => value + 1)}><Text style={styles.staffFilterRetry}>Reintentar</Text></Pressable>}
+      </View>}
+      {showQuickFilters && <View style={styles.rowActions}>
+        <SecondaryButton
+          label={downloading ? "Preparando descarga..." : "Descargar"}
+          icon="download-outline"
+          onPress={() => { void downloadVisible(); }}
+          disabled={downloading || visible.length === 0}
+        />
       </View>}
       <DropdownModal
         visible={openFilter === "CONTRATO"}
