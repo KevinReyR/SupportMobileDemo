@@ -7,7 +7,6 @@ import { loadSupportBanner } from "./support-banner";
 
 export interface ProfileAttachment {
   typeName: string;
-  originalName: string;
   bytes: Uint8Array;
 }
 
@@ -110,12 +109,13 @@ export async function buildContractorProfilePdf(
   const bannerY = PAGE_HEIGHT - MARGIN - bannerHeight;
   page.drawImage(banner, { x: MARGIN, y: bannerY, width: bannerWidth, height: bannerHeight });
   y = bannerY - 24;
-  page.drawText("PERFIL DEL CONTRATISTA", { x: MARGIN, y, size: 16, font: bold, color: navy });
+  page.drawText("PERFIL DEL CONTRATISTA", { x: MARGIN, y, size: 20, font: bold, color: navy });
   y -= 36;
   const nameLines = wrap(contractor.fullName, bold, 14, 365);
   nameLines.forEach((text, index) => page.drawText(text, { x: MARGIN, y: y - index * 18, size: 14, font: bold, color: navy }));
   y -= nameLines.length * 18 + 12;
-  page.drawText(`CC ${printable(contractor.document)}`, { x: MARGIN, y, size: 11, font: regular, color: muted });
+  page.drawText("Cédula de Ciudadanía", { x: MARGIN, y, size: 10, font: regular, color: muted });
+  page.drawText(printable(contractor.document), { x: MARGIN + 125, y: y - 1, size: 14, font: bold, color: navy });
   const photoX = PAGE_WIDTH - MARGIN - 104;
   const photoY = bannerY - 135;
   page.drawRectangle({ x: photoX, y: photoY, width: 104, height: 100, borderColor: lineColor, borderWidth: 1 });
@@ -139,18 +139,6 @@ export async function buildContractorProfilePdf(
   field("Teléfono", contractor.phone);
   field("Correo", contractor.email);
 
-  section("Residencia");
-  field("Departamento", contractor.residenceDepartment);
-  field("Ciudad", contractor.city);
-  field("Barrio", contractor.neighborhood);
-  field("Dirección", contractor.address);
-  field("Transporte", contractor.transport);
-
-  section("Contacto de emergencia");
-  field("Nombre", contractor.emergencyContactName);
-  field("Parentesco", contractor.emergencyContactRelationship);
-  field("Teléfono", contractor.emergencyContactPhone);
-
   section("Seguridad Social");
   field("EPS", contractor.eps);
   field("ARL", contractor.arl);
@@ -164,16 +152,6 @@ export async function buildContractorProfilePdf(
     } catch {
       throw new Error(`No fue posible agregar ${attachment.typeName}: el PDF está dañado o protegido.`);
     }
-    const divider = pdf.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
-    divider.drawText("DOCUMENTO ADJUNTO", { x: MARGIN, y: PAGE_HEIGHT - 100, size: 12, font: bold, color: muted });
-    const title = wrap(attachment.typeName, bold, 20, PAGE_WIDTH - MARGIN * 2);
-    title.forEach((text, index) => divider.drawText(text, {
-      x: MARGIN, y: PAGE_HEIGHT - 146 - index * 26, size: 20, font: bold, color: navy,
-    }));
-    divider.drawText("Archivo original:", { x: MARGIN, y: PAGE_HEIGHT - 180 - title.length * 26, size: 10, font: bold, color: muted });
-    wrap(attachment.originalName, regular, 10, PAGE_WIDTH - MARGIN * 2).forEach((text, index) => divider.drawText(text, {
-      x: MARGIN, y: PAGE_HEIGHT - 198 - title.length * 26 - index * 14, size: 10, font: regular, color: navy,
-    }));
     const copied = await pdf.copyPages(source, source.getPageIndices());
     copied.forEach((copiedPage) => pdf.addPage(copiedPage));
   }
@@ -204,7 +182,7 @@ export async function downloadContractorProfile(contractor: Contractor, document
     if (String.fromCharCode(...file.bytes.slice(0, 5)) !== "%PDF-") {
       throw new Error(`${document.typeName} no contiene un PDF válido.`);
     }
-    attachments.push({ typeName: document.typeName, originalName: document.originalName, bytes: file.bytes });
+    attachments.push({ typeName: document.typeName, bytes: file.bytes });
   }
   const bytes = await buildContractorProfilePdf(contractor, bannerBytes, photo, attachments);
   const fileName = contractorProfileFileName(contractor);
