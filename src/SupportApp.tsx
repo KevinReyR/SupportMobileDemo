@@ -40,6 +40,7 @@ import { DirectorReceivablesPanel, DirectorStatementCoverage, ReceivablesSnapsho
 import { COLOMBIA_DEPARTMENTS, COLOMBIA_MUNICIPALITIES_BY_DEPARTMENT } from "./data/colombia-locations";
 import { buildCedulaPdfFromPhotos, buildPdfFromPhotos } from "./lib/cedula-pdf";
 import { exportContractors } from "./lib/contractor-export";
+import { downloadContractorProfile } from "./lib/contractor-profile-export";
 import { supabase } from "./lib/supabase";
 import {
   cancelPersonnelRequest,
@@ -5684,6 +5685,101 @@ function ClientContractorProfile({
   );
 }
 
+function ContractorProfileDownload({ contractor }: { contractor: Contractor }) {
+  const { height: screenHeight } = useWindowDimensions();
+  const [visible, setVisible] = useState(false);
+  const [documents, setDocuments] = useState<ContractorDocument[]>([]);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const [error, setError] = useState("");
+
+  const loadDocuments = async () => {
+    setLoading(true);
+    setError("");
+    try {
+      setDocuments(await loadContractorDocuments(contractor.id));
+    } catch (cause) {
+      setDocuments([]);
+      setError(errorMessage(cause));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const open = () => {
+    setVisible(true);
+    setSelectedIds([]);
+    void loadDocuments();
+  };
+
+  const download = async () => {
+    if (downloading || loading || error) return;
+    setDownloading(true);
+    try {
+      await downloadContractorProfile(contractor, documents.filter((item) => selectedIds.includes(item.id)));
+      setVisible(false);
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  return <>
+    <SecondaryButton label="Descargar" icon="download-outline" onPress={open} />
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={() => { if (!downloading) setVisible(false); }}>
+      <View style={styles.modalBackdrop}>
+        <View style={styles.modalCard}>
+          <View style={styles.between}>
+            <View style={styles.flex}>
+              <Text style={styles.formTitle}>Descargar perfil</Text>
+              <Text style={styles.caption}>El PDF incluirá la foto, los datos personales y la seguridad social.</Text>
+            </View>
+            <Pressable accessibilityLabel="Cerrar" accessibilityRole="button" disabled={downloading} style={styles.iconButton} onPress={() => setVisible(false)}>
+              <Ionicons name="close" size={20} color={C.ink} />
+            </Pressable>
+          </View>
+          <Text style={styles.cardTitle}>Documentos para anexar</Text>
+          <Text style={styles.caption}>Selecciona los documentos que deseas incluir después de la ficha. Puedes dejar todos sin marcar.</Text>
+          {loading ? <ActivityIndicator color={C.navy} /> : error ? (
+            <View style={styles.documentError}>
+              <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text>
+              {!downloading && <SecondaryButton label="Reintentar" icon="refresh-outline" onPress={() => void loadDocuments()} />}
+            </View>
+          ) : documents.length === 0 ? (
+            <Text style={styles.caption}>No hay documentos cargados. Puedes descargar la ficha sin anexos.</Text>
+          ) : (
+            <ScrollView style={{ maxHeight: Math.min(320, screenHeight * 0.34) }} contentContainerStyle={{ gap: 8 }}>
+              {documents.map((item) => {
+                const selected = selectedIds.includes(item.id);
+                return <Pressable
+                  key={item.id}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: selected, disabled: downloading }}
+                  disabled={downloading}
+                  style={[styles.documentRow, { minHeight: 62 }]}
+                  onPress={() => setSelectedIds((current) => current.includes(item.id) ? current.filter((id) => id !== item.id) : [...current, item.id])}
+                >
+                  <Ionicons name={selected ? "checkbox" : "square-outline"} size={23} color={C.navy} />
+                  <View style={styles.flex}>
+                    <Text style={styles.cardTitle}>{item.typeName}</Text>
+                    <Text style={styles.cardMeta} numberOfLines={1}>{item.originalName}</Text>
+                  </View>
+                </Pressable>;
+              })}
+            </ScrollView>
+          )}
+          <View style={styles.actionRow}>
+            <SecondaryButton label="Cancelar" onPress={() => setVisible(false)} disabled={downloading} />
+            <PrimaryButton label={downloading ? "Preparando PDF..." : "Descargar PDF"} icon="download-outline" onPress={() => void download()} disabled={downloading || loading || Boolean(error)} />
+          </View>
+        </View>
+      </View>
+    </Modal>
+  </>;
+}
+
 function ContractorProfile({
   context,
   contractor,
@@ -5767,6 +5863,9 @@ function ContractorProfile({
         <Text style={styles.profileMeta}>CC {contractor.document}</Text>
         <ContractStatusPill status={contractor.contractStatus} />
       </LinearGradient>
+      {(context.roleCode === "DIRECTOR" || context.roleCode === "COORDINATOR") && (
+        <ContractorProfileDownload key={contractor.id} contractor={contractor} />
+      )}
       <InfoCard title="Información personal" rows={[
         ["Nombres y apellidos", contractor.fullName],
         ["Fecha de nacimiento", contractor.birthDate ?? "Sin registrar"],

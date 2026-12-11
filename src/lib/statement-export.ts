@@ -1,5 +1,6 @@
 import { Platform } from 'react-native';
 import type { Statement } from '../services/statements';
+import { loadSupportBanner } from './support-banner';
 
 const money = (v: number) => Number(v).toLocaleString('es-CO', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const statementServiceLabel = (name: string) => /^AUXILIAR(?:\s|$)/i.test(name.trim()) ? name.trim() : `AUXILIAR ${name.trim()}`;
@@ -11,7 +12,7 @@ export function statementFileName(s: Statement, format: 'pdf' | 'xlsx') {
   const safe = (value: string) => value.replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ').trim().replace(/\s+/g, '_').replace(/[._]+$/g, '') || 'Sin_nombre';
   return `Acta_${s.number}_${safe(s.header.client_name)}_${safe(statementServiceLabel(s.header.service_name))}${s.start_date}${s.end_date}.${format}`;
 }
-export async function statementPdf(s: Statement, signer?: { name: string; imageBytes?: Uint8Array; imageType?: 'png' | 'jpg' }): Promise<Uint8Array> {
+export async function statementPdf(s: Statement, bannerBytes: Uint8Array, signer?: { name: string; imageBytes?: Uint8Array; imageType?: 'png' | 'jpg' }): Promise<Uint8Array> {
   // The web UMD bundle includes its helpers; Metro's ESM/tslib interop breaks
   // when the regular package is loaded for PDF downloads.
   const { PDFDocument, StandardFonts, rgb } = Platform.OS === 'web'
@@ -20,8 +21,10 @@ export async function statementPdf(s: Statement, signer?: { name: string; imageB
   const pdf = await PDFDocument.create();
   const font = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
+  const banner = await pdf.embedPng(bannerBytes);
   const pageWidth = 595.28, pageHeight = 841.89; // A4 portrait, in points.
   const margin = 28, tableWidth = pageWidth - margin * 2;
+  const bannerHeight = tableWidth * banner.height / banner.width;
   const widths = [48, 48, 58, 23, 34, 58, 57, 29, 54, 58, 72.28];
   const ink = rgb(.09, .16, .34), muted = rgb(.34, .4, .51);
   const grid = rgb(.76, .81, .88), headerFill = rgb(.09, .17, .36);
@@ -52,9 +55,8 @@ export async function statementPdf(s: Statement, signer?: { name: string; imageB
     page.drawText(text, { x: (pageWidth - width) / 2, y: top, size, font: face, color });
   };
   const heading = () => {
-    y = pageHeight - margin - 9;
-    centered(s.header.issuer_name, y, 14, bold); y -= 18;
-    centered('NIT: ' + s.header.issuer_nit, y, 9, font, muted); y -= 25;
+    page.drawImage(banner, { x: margin, y: pageHeight - margin - bannerHeight, width: tableWidth, height: bannerHeight });
+    y = pageHeight - margin - bannerHeight - 16;
     centered('ACTA DE SERVICIOS NRO ' + s.number, y, 13, bold); y -= 26;
     const client = wrap('Cliente: ' + s.header.client_name, tableWidth / 2 - 10, 9, bold);
     const service = wrap('Servicios: ' + statementServiceLabel(s.header.service_name), tableWidth / 2 - 10, 9, bold);
@@ -144,7 +146,6 @@ export async function statementPdf(s: Statement, signer?: { name: string; imageB
     page.drawLine({ start: { x: (pageWidth - 190) / 2, y }, end: { x: (pageWidth + 190) / 2, y }, thickness: .7, color: grid });
     y -= 16;
     centered(signer.name, y, 9, bold); y -= 13;
-    centered(s.header.issuer_name, y, 9, font, muted);
   }
   pdf.getPages().forEach((p, index, all) => {
     const text = 'Página ' + (index + 1) + ' de ' + all.length;
@@ -165,7 +166,7 @@ export async function exportStatement(s: Statement, format: 'pdf' | 'xlsx') {
       imageBytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
       imageType = issuer.signature_path.toLowerCase().endsWith('.png') ? 'png' : 'jpg';
     }
-    bytes = await statementPdf(s, { name: issuer.manager_name, imageBytes, imageType });
+    bytes = await statementPdf(s, await loadSupportBanner(), { name: issuer.manager_name, imageBytes, imageType });
   }
   else {
     const ExcelJS = await import('exceljs'); const book = new ExcelJS.Workbook(); const sheet = book.addWorksheet('Planilla');
