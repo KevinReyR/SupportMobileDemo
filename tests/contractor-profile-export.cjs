@@ -66,32 +66,34 @@ function hasBanner(page, pdf) {
   assert.deepEqual(profilePdf.getPages().map(page => hasBanner(page, profilePdf)),
     [true, ...Array(profilePages - 1).fill(false)]);
   const text = (await Promise.all(Array.from({ length: profilePages }, (_, i) => pageText(pdfjs, profileOnly, i + 1)))).join(' ');
-  for (const value of ['María José Núñez', '123456789', 'Información personal', 'Bogotá',
-    'Contacto de emergencia', 'Ana Núñez', 'Seguridad Social', 'Nueva EPS', 'Sura', 'Colpensiones']) {
+  for (const value of ['PERFIL DEL CONTRATISTA', 'María José Núñez', 'Cédula de Ciudadanía', '123456789',
+    'Información personal', 'Bogotá', 'Contacto', 'Seguridad Social', 'Nueva EPS', 'Sura', 'Colpensiones']) {
     assert(text.includes(value), `Falta ${value} en la ficha`);
+  }
+  for (const value of ['Residencia', 'Contacto de emergencia', 'Ana Núñez', 'Cundinamarca', 'Soacha']) {
+    assert(!text.includes(value), `Sobra ${value} en la ficha`);
   }
 
   const photo = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==', 'base64');
   const combined = await mod.exports.buildContractorProfilePdf(contractor, banner, { bytes: photo, type: 'png' }, [
-    { typeName: 'Cédula', originalName: 'cedula.pdf', bytes: await sourcePdf('Cedula', 2) },
-    { typeName: 'Certificado ARL', originalName: 'arl.pdf', bytes: await sourcePdf('ARL', 1) },
+    { typeName: 'Cédula', bytes: await sourcePdf('Cedula', 2) },
+    { typeName: 'Certificado ARL', bytes: await sourcePdf('ARL', 1) },
   ]);
   const merged = await PDFDocument.load(combined);
-  const combinedProfilePages = merged.getPageCount() - 5;
+  const combinedProfilePages = merged.getPageCount() - 3;
   assert.equal(combinedProfilePages, profilePages);
   assert.deepEqual(merged.getPages().map(page => hasBanner(page, merged)),
     [true, ...Array(merged.getPageCount() - 1).fill(false)]);
-  assert((await pageText(pdfjs, combined, combinedProfilePages + 1)).includes('Cédula'));
-  assert((await pageText(pdfjs, combined, combinedProfilePages + 2)).includes('Cedula pagina 1'));
-  assert((await pageText(pdfjs, combined, combinedProfilePages + 3)).includes('Cedula pagina 2'));
-  assert((await pageText(pdfjs, combined, combinedProfilePages + 4)).includes('Certificado ARL'));
-  assert((await pageText(pdfjs, combined, combinedProfilePages + 5)).includes('ARL pagina 1'));
+  assert((await pageText(pdfjs, combined, combinedProfilePages + 1)).includes('Cedula pagina 1'));
+  assert((await pageText(pdfjs, combined, combinedProfilePages + 2)).includes('Cedula pagina 2'));
+  assert((await pageText(pdfjs, combined, combinedProfilePages + 3)).includes('ARL pagina 1'));
+  assert(!(await pageText(pdfjs, combined, combinedProfilePages + 1)).includes('DOCUMENTO ADJUNTO'));
   const longProfile = await mod.exports.buildContractorProfilePdf({
-    ...contractor, address: 'Sector industrial '.repeat(80),
+    ...contractor, birthPlace: 'Sector industrial '.repeat(180),
   }, banner);
   assert((await PDFDocument.load(longProfile)).getPageCount() > 1);
   await assert.rejects(
-    mod.exports.buildContractorProfilePdf(contractor, banner, undefined, [{ typeName: 'ARL', originalName: 'arl.pdf', bytes: new Uint8Array([1, 2, 3]) }]),
+    mod.exports.buildContractorProfilePdf(contractor, banner, undefined, [{ typeName: 'ARL', bytes: new Uint8Array([1, 2, 3]) }]),
     /ARL.*dañado o protegido/,
   );
   if (process.argv.includes('--write-sample')) {
