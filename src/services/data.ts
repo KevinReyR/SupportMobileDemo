@@ -27,6 +27,7 @@ import type {
   DirectorReportRankingItem,
   DirectorReportsSummary,
   DirectorDashboard,
+  DirectorMonthlySale,
   DirectorPayrollReport,
   Operation,
   OperationCursor,
@@ -1684,6 +1685,23 @@ function dashboardMetrics(raw: any): DirectorDashboard["current"] {
     dischargedUnits: Number(raw?.discharged_units ?? raw?.dischargedUnits ?? 0),
     coveragePercent: Number(raw?.coverage_percent ?? raw?.coveragePercent ?? 0),
   };
+}
+
+export async function loadDirectorMonthlySales(input: {
+  clientId: number | null;
+  areaId: number | null;
+  operationType: string | null;
+}): Promise<DirectorMonthlySale[]> {
+  const result = await supabase.rpc("get_director_monthly_sales", {
+    p_client_id: input.clientId,
+    p_area_id: input.areaId,
+    p_operation_type: input.operationType,
+  });
+  fail(result.error);
+  return (result.data ?? []).map((row: any) => ({
+    monthStart: String(row.month_start ?? ""),
+    saleTotal: Number(row.sale_total ?? 0),
+  }));
 }
 
 export async function loadDirectorDashboard(input: {
