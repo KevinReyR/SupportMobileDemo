@@ -169,6 +169,7 @@ export interface PersonnelRequest {
 
 export interface Contractor {
   id: number;
+  pendingWorkwearReturn?: boolean;
   name: string;
   lastName: string;
   fullName: string;
@@ -264,6 +265,8 @@ export interface WorkwearMovement {
   createdBy: string;
   createdByName: string;
   createdAt: string;
+  coordinatorReceiverName: string | null;
+  warehouseReceivedAt: string | null;
 }
 
 export interface ClientContractor {

@@ -76,6 +76,12 @@ import {
   loadContractorProfile,
   loadContractorWorkwearMovements,
   loadContractorWorkwearSummary,
+  loadWorkwearStock,
+  loadPendingWorkwearReturns,
+  loadWorkwearStockMovements,
+  loadWorkwearCoordinators,
+  registerWorkwearStockEntry,
+  confirmWorkwearWarehouseReceipt,
   loadAvailableContractorIds,
   loadAvailableDischargeContractorIds,
   loadAvailableContractorsForOperationEdit,
@@ -183,6 +189,7 @@ type Screen =
   | "requests"
   | "new-request"
   | "staff"
+  | "warehouse"
   | "create-contractor"
   | "contractor"
   | "document-preview"
@@ -1234,8 +1241,12 @@ export default function SupportApp() {
                   onRefreshAssignments={refreshTodayAssignments}
                   onOpen={openContractor}
                   onCreate={() => navigate("create-contractor")}
+                  onWarehouse={() => navigate("warehouse")}
                 />
               )
+            )}
+            {screen === "warehouse" && context.roleCode === "DIRECTOR" && (
+              <WorkwearWarehouseScreen workwearTypes={data.workwearTypes} />
             )}
             {screen === "create-contractor" && (
               <CreateContractor
@@ -2264,6 +2275,7 @@ function Header({
     requests: "Solicitudes",
     "new-request": "Nueva solicitud",
     staff: "Personal",
+    warehouse: "Bodega de dotación",
     "create-contractor": "Crear contratista",
     contractor: "Perfil del contratista",
     "document-preview": "Documento del contratista",
@@ -5283,6 +5295,7 @@ function Staff({
   onRefreshAssignments,
   onOpen,
   onCreate,
+  onWarehouse,
 }: {
   context: UserContext;
   contractors: Contractor[];
@@ -5291,6 +5304,7 @@ function Staff({
   onRefreshAssignments: () => Promise<void>;
   onOpen: (id: number) => void;
   onCreate: () => void;
+  onWarehouse: () => void;
 }) {
   type ContractStatusFilter = "TODOS" | "ACTIVO" | "INACTIVO";
   type ContractAgeFilter = 0 | 3 | 6 | 12;
@@ -5414,6 +5428,7 @@ function Staff({
           <Ionicons name="add" color={C.white} size={26} />
         </Pressable>
       </View>
+      {context.roleCode === "DIRECTOR" && <SecondaryButton label="Inventario de dotación" icon="cube-outline" onPress={onWarehouse} />}
       {context.role === "Director" && pendingCount > 0 && (
         <Pressable style={styles.pendingContractorsCard} onPress={togglePending}>
           <Ionicons name="alert-circle-outline" size={22} color={C.orange} />
@@ -5562,6 +5577,7 @@ function Staff({
               <Text style={styles.caption}>CC {contractor.document}</Text>
               <Text style={styles.cardMeta}>{contractor.lastClient} ⋅ {contractor.lastArea}</Text>
               <Text style={styles.caption}>{formatDate(contractor.lastDate)}</Text>
+              {contractor.pendingWorkwearReturn && <Text style={styles.caption}>Pendiente Entrega Dotación</Text>}
               {context.roleCode === "DIRECTOR" && onboardingStatuses && (
                 <Text style={styles.caption}>Onboarding: {onboardingLabels[onboardingStatuses[contractor.onboardingContractId ?? -1] ?? "NO_ENVIADO"]}</Text>
               )}
@@ -5862,6 +5878,7 @@ function ContractorProfile({
         <Text style={styles.profileName}>{contractor.fullName}</Text>
         <Text style={styles.profileMeta}>CC {contractor.document}</Text>
         <ContractStatusPill status={contractor.contractStatus} />
+        {contractor.pendingWorkwearReturn && <Text style={styles.profileMeta}>Pendiente Entrega Dotación</Text>}
       </LinearGradient>
       {(context.roleCode === "DIRECTOR" || context.roleCode === "COORDINATOR") && (
         <ContractorProfileDownload key={contractor.id} contractor={contractor} />
@@ -5923,7 +5940,12 @@ function ContractorProfile({
       {(context.roleCode === "COORDINATOR" || context.roleCode === "DIRECTOR") && (
         <ContractorNoveltiesSection key={contractor.id} ref={noveltiesRef} contractorId={contractor.id} />
       )}
-      <ContractorWorkwearSection ref={workwearRef} contractorId={contractor.id} workwearTypes={workwearTypes} />
+      <ContractorWorkwearSection ref={workwearRef} contractorId={contractor.id} workwearTypes={workwearTypes} roleCode={context.roleCode} onWorkwearChanged={async () => {
+        try {
+          onContractorRefreshed(await loadContractorProfile(contractor.id));
+          await onChanged();
+        } catch (cause) { showMessage("Actualización pendiente", `El movimiento se guardó, pero no fue posible actualizar el perfil: ${errorMessage(cause)}`); }
+      }} />
       {(context.roleCode === "COORDINATOR" || context.roleCode === "DIRECTOR") && contractor.contractStatus !== "PENDIENTE" && (
         <View style={styles.formCard}>
           <Text style={styles.formTitle}>Cambiar estado</Text>
@@ -5979,6 +6001,7 @@ function ContractorProfile({
       <TerminateContractorModal
         visible={terminationVisible}
         contractor={contractor}
+        context={context}
         reasons={terminationReasons}
         onClose={() => setTerminationVisible(false)}
         onTerminated={async () => {
@@ -6512,15 +6535,105 @@ function workwearMovementSuccess(type: WorkwearMovementType) {
   return "Dotación entregada";
 }
 
+function WorkwearWarehouseScreen({ workwearTypes }: { workwearTypes: AppData["workwearTypes"] }) {
+  const [stock, setStock] = useState<Awaited<ReturnType<typeof loadWorkwearStock>>>([]);
+  const [pending, setPending] = useState<Awaited<ReturnType<typeof loadPendingWorkwearReturns>>>([]);
+  const [movements, setMovements] = useState<Awaited<ReturnType<typeof loadWorkwearStockMovements>>>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [typeId, setTypeId] = useState(workwearTypes[0]?.id ?? 0);
+  const [quantity, setQuantity] = useState("");
+  const [observations, setObservations] = useState("");
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [nextStock, nextPending, nextMovements] = await Promise.all([loadWorkwearStock(), loadPendingWorkwearReturns(), loadWorkwearStockMovements()]);
+      setStock(nextStock);
+      setPending(nextPending);
+      setMovements(nextMovements);
+      setError("");
+    } catch (cause) { setError(errorMessage(cause)); }
+    finally { setLoading(false); }
+  }, []);
+  useEffect(() => { void refresh(); }, [refresh]);
+  async function saveEntry() {
+    if (!typeId || !Number.isInteger(Number(quantity)) || Number(quantity) <= 0 || !observations.trim()) {
+      showMessage("Completa la entrada", "Selecciona el tipo, la cantidad y una observación que indique si es compra o existencia inicial.");
+      return;
+    }
+    setSaving(true);
+    try {
+      await registerWorkwearStockEntry({ workwearTypeId: typeId, quantity: Number(quantity), observations, movementDate: todayIso() });
+      setQuantity(""); setObservations(""); await refresh();
+      showMessage("Entrada registrada", "El inventario disponible fue actualizado.");
+    } catch (cause) { showMessage("No fue posible registrar", errorMessage(cause)); }
+    finally { setSaving(false); }
+  }
+  async function confirm(returnId: number) {
+    setSaving(true);
+    try { await confirmWorkwearWarehouseReceipt(returnId); await refresh(); }
+    catch (cause) { showMessage("No fue posible confirmar", errorMessage(cause)); }
+    finally { setSaving(false); }
+  }
+  return <Page loading={loading} onRefresh={refresh}>
+    <SectionTitle title="Bodega de dotación" action="Inventario y recepciones" />
+    {error && <Notice icon="alert-circle-outline" text={error} tone="error" />}
+    {error && <SecondaryButton label="Reintentar" icon="refresh-outline" onPress={() => { void refresh(); }} />}
+    <View style={styles.formCard}>
+      <Text style={styles.formTitle}>Inventario disponible</Text>
+      {stock.length === 0 && !loading ? <Text style={styles.caption}>No hay tipos de dotación registrados.</Text> : stock.map((item) =>
+        <Text key={item.workwearTypeId} style={styles.cardMeta}>{item.workwearTypeName}: {item.availableQuantity}</Text>)}
+    </View>
+    <View style={styles.formCard}>
+      <Text style={styles.formTitle}>Registrar entrada</Text>
+      <Choice label="Tipo de dotación" icon="shirt-outline" value={workwearTypes.find((item) => item.id === typeId)?.name ?? "Selecciona"} onPress={() => setPickerOpen(true)} />
+      <Label text="Cantidad" />
+      <Input icon="layers-outline" value={quantity} onChangeText={(value) => setQuantity(value.replace(/[^0-9]/g, ""))} keyboardType="number-pad" placeholder="Cantidad" />
+      <Label text="Observación" />
+      <TextInput value={observations} onChangeText={setObservations} style={styles.textArea} multiline placeholder="Compra o existencia inicial" />
+      <PrimaryButton label={saving ? "Guardando..." : "Registrar entrada"} icon="add-circle-outline" disabled={saving} onPress={() => { void saveEntry(); }} />
+    </View>
+    <View style={styles.formCard}>
+      <Text style={styles.formTitle}>Pendiente de ingreso a bodega</Text>
+      {pending.length === 0 && !loading && <Text style={styles.caption}>No hay entregas por confirmar.</Text>}
+      {pending.map((item) => <View key={item.movementId} style={styles.documentRow}>
+        <View style={styles.flex}>
+          <Text style={styles.cardTitle}>{item.contractorName} · {item.workwearTypeName}</Text>
+          <Text style={styles.caption}>Cantidad {item.quantity} · Recibió {item.receiverName} · {formatDate(item.movementDate)}</Text>
+        </View>
+        <SecondaryButton label="Ingresar a bodega" icon="checkmark-outline" disabled={saving} onPress={() => { void confirm(item.movementId); }} />
+      </View>)}
+    </View>
+    <View style={styles.formCard}>
+      <Text style={styles.formTitle}>Movimientos recientes</Text>
+      {movements.length === 0 && !loading && <Text style={styles.caption}>Todavía no hay movimientos de bodega.</Text>}
+      {movements.map((item) => <View key={item.movementId} style={styles.documentRow}>
+        <View style={styles.flex}>
+          <Text style={styles.cardTitle}>{item.workwearTypeName} · {item.movementType === "SALIDA" ? "Salida" : item.movementType === "DEVOLUCION" ? "Ingreso por devolución" : "Entrada"} · {item.quantity}</Text>
+          <Text style={styles.caption}>{formatDate(item.movementDate)} · {item.actorName}</Text>
+          <Text style={styles.cardMeta}>{item.observations}</Text>
+        </View>
+      </View>)}
+    </View>
+    <DropdownModal visible={pickerOpen} title="Tipo de dotación" options={workwearTypes} selectedId={typeId} onClose={() => setPickerOpen(false)} onSelect={(id) => { setTypeId(id); setPickerOpen(false); }} />
+  </Page>;
+}
+
 const ContractorWorkwearSection = forwardRef<
   ContractorWorkwearSectionHandle,
   {
     contractorId: number;
     workwearTypes: AppData["workwearTypes"];
+    roleCode: RoleCode;
+    onWorkwearChanged: () => Promise<void>;
   }
 >(function ContractorWorkwearSection({
   contractorId,
   workwearTypes,
+  roleCode,
+  onWorkwearChanged,
 }, ref) {
   const [summary, setSummary] = useState<WorkwearSummary[]>([]);
   const [movements, setMovements] = useState<WorkwearMovement[]>([]);
@@ -6620,6 +6733,9 @@ const ContractorWorkwearSection = forwardRef<
                       {formatDate(movement.movementDate)} ⋅ Cantidad {movement.quantity} ⋅ {movement.createdByName}
                     </Text>
                     <Text style={styles.cardMeta}>{movement.observations}</Text>
+                    {movement.movementType === "DEVOLUCION" && movement.coordinatorReceiverName && (
+                      <Text style={styles.caption}>{movement.warehouseReceivedAt ? "En bodega" : `Con coordinador: ${movement.coordinatorReceiverName}`}</Text>
+                    )}
                   </View>
                 </View>
               ))
@@ -6632,10 +6748,12 @@ const ContractorWorkwearSection = forwardRef<
         visible={registerVisible}
         workwearTypes={workwearTypes}
         summary={summary}
+        roleCode={roleCode}
         onClose={() => setRegisterVisible(false)}
         onSaved={async (message) => {
           setRegisterVisible(false);
           await loadWorkwear();
+          await onWorkwearChanged();
           Alert.alert("Registro guardado", message);
         }}
         onRegister={async (input) => {
@@ -6653,6 +6771,7 @@ function WorkwearMovementModal({
   visible,
   workwearTypes,
   summary,
+  roleCode,
   onClose,
   onSaved,
   onRegister,
@@ -6660,6 +6779,7 @@ function WorkwearMovementModal({
   visible: boolean;
   workwearTypes: AppData["workwearTypes"];
   summary: WorkwearSummary[];
+  roleCode: RoleCode;
   onClose: () => void;
   onSaved: (message: string) => Promise<void> | void;
   onRegister: (input: {
@@ -6679,6 +6799,9 @@ function WorkwearMovementModal({
   const [movementPickerVisible, setMovementPickerVisible] = useState(false);
   const [workwearPickerVisible, setWorkwearPickerVisible] = useState(false);
   const [calendarVisible, setCalendarVisible] = useState(false);
+  const [stock, setStock] = useState<Awaited<ReturnType<typeof loadWorkwearStock>>>([]);
+  const [stockError, setStockError] = useState("");
+  const [stockLoading, setStockLoading] = useState(false);
 
   useEffect(() => {
     if (visible) {
@@ -6687,6 +6810,9 @@ function WorkwearMovementModal({
       setMovementDate(todayIso());
       setQuantity("1");
       setObservations("");
+      setStockError("");
+      setStockLoading(true);
+      void loadWorkwearStock().then(setStock).catch((cause) => setStockError(errorMessage(cause))).finally(() => setStockLoading(false));
     }
   }, [visible, workwearTypes]);
 
@@ -6694,6 +6820,7 @@ function WorkwearMovementModal({
   const selectedWorkwear = workwearTypes.find((type) => type.id === workwearTypeId);
   const selectedSummary = summary.find((item) => item.workwearTypeId === workwearTypeId);
   const pendingQuantity = selectedSummary?.pendingQuantity ?? 0;
+  const availableQuantity = stock.find((item) => item.workwearTypeId === workwearTypeId)?.availableQuantity ?? 0;
   const numericQuantity = Number(quantity);
   const baseVisible = visible && !movementPickerVisible && !workwearPickerVisible && !calendarVisible;
 
@@ -6709,6 +6836,10 @@ function WorkwearMovementModal({
     }
     if ((movementType === "DEVOLUCION" || movementType === "BAJA") && numericQuantity > pendingQuantity) {
       Alert.alert("Saldo insuficiente", "La cantidad supera el saldo pendiente de dotación.");
+      return;
+    }
+    if (movementType === "ENTREGA" && (stockLoading || stockError || numericQuantity > availableQuantity)) {
+      Alert.alert("Inventario insuficiente", stockLoading ? "Espera a que cargue el inventario." : stockError || `Disponibles en bodega: ${availableQuantity}. Solicita al Director que registre existencias.`);
       return;
     }
     if (!trimmedObservation) {
@@ -6775,6 +6906,7 @@ function WorkwearMovementModal({
                 text={`Saldo pendiente para ${selectedWorkwear?.name ?? "este tipo"}: ${pendingQuantity}`}
               />
             )}
+            {movementType === "ENTREGA" && <Notice icon="cube-outline" text={stockLoading ? "Consultando inventario..." : stockError || `Disponibles en bodega para ${selectedWorkwear?.name ?? "este tipo"}: ${availableQuantity}`} tone={stockError ? "error" : undefined} />}
             <Choice
               label="Fecha *"
               icon="calendar-outline"
@@ -6817,7 +6949,7 @@ function WorkwearMovementModal({
       <DropdownModal
         visible={movementPickerVisible}
         title="Tipo de movimiento"
-        options={workwearMovementOptions}
+        options={workwearMovementOptions.filter((option) => option.type !== "DEVOLUCION" || roleCode === "COORDINATOR")}
         selectedId={selectedMovementId}
         onClose={() => setMovementPickerVisible(false)}
         onSelect={(id) => {
@@ -7342,12 +7474,14 @@ function ChangeContractorContractModal({
 function TerminateContractorModal({
   visible,
   contractor,
+  context,
   reasons,
   onClose,
   onTerminated,
 }: {
   visible: boolean;
   contractor: Contractor;
+  context: UserContext;
   reasons: AppData["terminationReasons"];
   onClose: () => void;
   onTerminated: () => Promise<void>;
@@ -7358,17 +7492,41 @@ function TerminateContractorModal({
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [reasonOpen, setReasonOpen] = useState(false);
   const [saving, setSaving] = useState(false);
-  const showBaseModal = visible && !calendarOpen && !reasonOpen;
+  const [workwearSummary, setWorkwearSummary] = useState<WorkwearSummary[]>([]);
+  const [workwearLoading, setWorkwearLoading] = useState(false);
+  const [workwearError, setWorkwearError] = useState("");
+  const [workwearChoice, setWorkwearChoice] = useState<"PENDIENTE" | "ENTREGO" | "BAJA" | null>(null);
+  const [choiceOpen, setChoiceOpen] = useState(false);
+  const [coordinators, setCoordinators] = useState<Awaited<ReturnType<typeof loadWorkwearCoordinators>>>([]);
+  const [coordinatorId, setCoordinatorId] = useState("");
+  const [coordinatorOpen, setCoordinatorOpen] = useState(false);
+  const showBaseModal = visible && !calendarOpen && !reasonOpen && !choiceOpen && !coordinatorOpen;
 
   useEffect(() => {
     if (visible) {
       setTerminationDate(todayIso());
       setReasonId(0);
       setObservations("");
+      setWorkwearChoice(null);
+      setCoordinatorId("");
+      setWorkwearLoading(true);
+      setWorkwearError("");
+      void Promise.all([loadContractorWorkwearSummary(contractor.id), context.roleCode === "DIRECTOR" ? loadWorkwearCoordinators() : Promise.resolve([])])
+        .then(([summary, activeCoordinators]) => { setWorkwearSummary(summary); setCoordinators(activeCoordinators); })
+        .catch((cause) => setWorkwearError(errorMessage(cause)))
+        .finally(() => setWorkwearLoading(false));
     }
-  }, [visible]);
+  }, [visible, contractor.id, context.roleCode]);
 
   const selectedReason = reasons.find((reason) => reason.id === reasonId);
+  const outstandingWorkwear = workwearSummary.filter((item) => item.pendingQuantity > 0);
+  const choiceOptions = [
+    { id: 0, name: "Ninguna opción" },
+    { id: 1, name: "Pendiente Entrega Dotación" },
+    { id: 2, name: "Entregó dotación" },
+    { id: 3, name: "Dar de baja" },
+  ];
+  const selectedChoiceId = workwearChoice === "PENDIENTE" ? 1 : workwearChoice === "ENTREGO" ? 2 : workwearChoice === "BAJA" ? 3 : 0;
 
   const executeTermination = async () => {
     setSaving(true);
@@ -7378,6 +7536,8 @@ function TerminateContractorModal({
         terminationDate,
         reasonId,
         observations,
+        workwearChoice: outstandingWorkwear.length ? workwearChoice : null,
+        coordinatorId: workwearChoice === "ENTREGO" ? (context.roleCode === "COORDINATOR" ? context.id : coordinatorId) : null,
       });
       showMessage(
         "Contratista desvinculado",
@@ -7394,6 +7554,14 @@ function TerminateContractorModal({
   };
 
   const confirmTermination = async () => {
+    if (workwearLoading || workwearError) {
+      showMessage("Consulta de dotación pendiente", workwearError || "Espera a que se cargue el saldo de dotación.");
+      return;
+    }
+    if (outstandingWorkwear.length && workwearChoice === "ENTREGO" && context.roleCode === "DIRECTOR" && !coordinatorId) {
+      showMessage("Selecciona un coordinador", "Indica quién recibió la dotación del contratista.");
+      return;
+    }
     if (!terminationDate || !reasonId || !observations.trim()) {
       showMessage("Completa la desvinculación", "La fecha, la causa y la observación son obligatorias.");
       return;
@@ -7448,6 +7616,13 @@ function TerminateContractorModal({
                 placeholderTextColor="#929BAD"
                 style={[styles.textArea, styles.terminationTextArea]}
               />
+              {workwearLoading ? <ActivityIndicator color={C.navy} /> : workwearError ? <Notice icon="alert-circle-outline" text={workwearError} tone="error" /> : outstandingWorkwear.length > 0 && <View style={styles.formCard}>
+                <Text style={styles.formTitle}>Dotación con el contratista</Text>
+                {outstandingWorkwear.map((item) => <Text key={item.workwearTypeId} style={styles.cardMeta}>{item.workwearTypeName}: {item.pendingQuantity}</Text>)}
+                <Choice label="Resultado de dotación" icon="shirt-outline" value={choiceOptions[selectedChoiceId].name} onPress={() => setChoiceOpen(true)} />
+                {workwearChoice === "ENTREGO" && context.roleCode === "DIRECTOR" && <Choice label="Coordinador que recibió" icon="person-outline" value={coordinators.find((item) => item.id === coordinatorId)?.fullName ?? "Selecciona coordinador"} onPress={() => setCoordinatorOpen(true)} />}
+                {workwearChoice === "ENTREGO" && <Notice icon="information-circle-outline" text="La dotación quedará con el coordinador hasta que el Director confirme el ingreso a bodega." />}
+              </View>}
               <View style={styles.terminationActions}>
                 <View style={styles.flex}>
                   <SecondaryButton label="Cancelar" icon="close-outline" onPress={onClose} />
@@ -7456,7 +7631,7 @@ function TerminateContractorModal({
                   <PrimaryButton
                     label={saving ? "Desvinculando..." : "Confirmar"}
                     icon="person-remove-outline"
-                    disabled={saving}
+                    disabled={saving || workwearLoading || Boolean(workwearError)}
                     onPress={confirmTermination}
                   />
                 </View>
@@ -7487,6 +7662,8 @@ function TerminateContractorModal({
           setReasonOpen(false);
         }}
       />
+      <DropdownModal visible={choiceOpen} title="Resultado de dotación" options={choiceOptions} selectedId={selectedChoiceId} onClose={() => setChoiceOpen(false)} onSelect={(id) => { setWorkwearChoice(id === 1 ? "PENDIENTE" : id === 2 ? "ENTREGO" : id === 3 ? "BAJA" : null); setChoiceOpen(false); }} />
+      <DropdownModal visible={coordinatorOpen} title="Coordinador que recibió" options={coordinators.map((item, id) => ({ id, name: item.fullName }))} selectedId={coordinators.findIndex((item) => item.id === coordinatorId)} onClose={() => setCoordinatorOpen(false)} onSelect={(id) => { setCoordinatorId(coordinators[id]?.id ?? ""); setCoordinatorOpen(false); }} />
     </>
   );
 }

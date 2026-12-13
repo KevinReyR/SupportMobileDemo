@@ -497,7 +497,7 @@ export async function loadAppData(context: UserContext, performanceTrace?: Perfo
   let clientContractors: ClientContractor[] = [];
   const contractorsStartedAt = performanceNow();
   if (context.roleCode !== "CLIENT") {
-    const [contractorResult, contractResult, lastOperations] = await Promise.all([
+    const [contractorResult, contractResult, lastOperations, pendingFlagsResult] = await Promise.all([
       supabase
         .from("contractor")
         .select(
@@ -510,9 +510,12 @@ export async function loadAppData(context: UserContext, performanceTrace?: Perfo
         .order("start_date", { ascending: false })
         .order("id", { ascending: false }),
       loadContractorLastOperations(),
+      supabase.rpc("get_pending_workwear_termination_flags"),
     ]);
     fail(contractorResult.error);
     fail(contractResult.error);
+    fail(pendingFlagsResult.error);
+    const pendingWorkwearIds = new Set((pendingFlagsResult.data ?? []).map((item: any) => Number(item.contractor_id)));
 
     const lastOperationsByContractor = new Map(
       lastOperations.map((item) => [item.contractorId, item]),
@@ -534,6 +537,7 @@ export async function loadAppData(context: UserContext, performanceTrace?: Perfo
       const latestContract = effectiveContract(contractsByContractor.get(row.id) ?? []);
       return {
         id: row.id,
+        pendingWorkwearReturn: pendingWorkwearIds.has(Number(row.id)),
         name: firstName,
         lastName,
         fullName,
@@ -723,7 +727,7 @@ function mapClientContractor(row: any): ClientContractor {
 }
 
 export async function loadContractorProfile(contractorId: number): Promise<Contractor> {
-  const [contractorResult, assignmentResult, contractResult] = await Promise.all([
+  const [contractorResult, assignmentResult, contractResult, pendingFlagsResult] = await Promise.all([
     supabase
       .from("contractor")
       .select(
@@ -742,10 +746,12 @@ export async function loadContractorProfile(contractorId: number): Promise<Contr
       .eq("contractor_id", contractorId)
       .order("start_date", { ascending: false })
       .order("id", { ascending: false }),
+    supabase.rpc("get_pending_workwear_termination_flags"),
   ]);
   fail(contractorResult.error);
   fail(assignmentResult.error);
   fail(contractResult.error);
+  fail(pendingFlagsResult.error);
 
   const row = contractorResult.data as any;
   const latestAssignment = (assignmentResult.data ?? [])
@@ -759,6 +765,7 @@ export async function loadContractorProfile(contractorId: number): Promise<Contr
 
   return {
     id: Number(row.id),
+    pendingWorkwearReturn: (pendingFlagsResult.data ?? []).some((item: any) => Number(item.contractor_id) === contractorId),
     name: firstName,
     lastName,
     fullName: `${firstName} ${lastName}`.trim(),
@@ -1231,7 +1238,48 @@ export async function loadContractorWorkwearMovements(contractorId: number): Pro
     createdBy: row.created_by,
     createdByName: cleanText(row.created_by_name) || "Sin responsable",
     createdAt: row.created_at,
+    coordinatorReceiverName: row.coordinator_receiver_name ?? null,
+    warehouseReceivedAt: row.warehouse_received_at ?? null,
   }));
+}
+
+export interface WorkwearStock { workwearTypeId: number; workwearTypeName: string; availableQuantity: number }
+export interface WorkwearCoordinator { id: string; fullName: string }
+export interface PendingWorkwearReturn { movementId: number; contractorName: string; workwearTypeName: string; quantity: number; movementDate: string; receiverName: string }
+export interface WorkwearStockMovement { movementId: number; workwearTypeName: string; movementType: "ENTRADA" | "DEVOLUCION" | "SALIDA"; quantity: number; movementDate: string; observations: string; actorName: string }
+
+export async function loadWorkwearStock(): Promise<WorkwearStock[]> {
+  const result = await supabase.rpc("get_workwear_stock");
+  fail(result.error);
+  return (result.data ?? []).map((row: any) => ({ workwearTypeId: Number(row.workwear_type_id), workwearTypeName: row.workwear_type_name, availableQuantity: Number(row.available_quantity) }));
+}
+
+export async function loadWorkwearCoordinators(): Promise<WorkwearCoordinator[]> {
+  const result = await supabase.rpc("get_workwear_coordinators");
+  fail(result.error);
+  return (result.data ?? []).map((row: any) => ({ id: row.id, fullName: row.full_name }));
+}
+
+export async function loadPendingWorkwearReturns(): Promise<PendingWorkwearReturn[]> {
+  const result = await supabase.rpc("get_pending_workwear_returns");
+  fail(result.error);
+  return (result.data ?? []).map((row: any) => ({ movementId: Number(row.movement_id), contractorName: row.contractor_name, workwearTypeName: row.workwear_type_name, quantity: Number(row.quantity), movementDate: row.movement_date, receiverName: row.receiver_name }));
+}
+
+export async function loadWorkwearStockMovements(): Promise<WorkwearStockMovement[]> {
+  const result = await supabase.rpc("get_workwear_stock_movements");
+  fail(result.error);
+  return (result.data ?? []).map((row: any) => ({ movementId: Number(row.movement_id), workwearTypeName: row.workwear_type_name, movementType: row.movement_type, quantity: Number(row.quantity), movementDate: row.movement_date, observations: row.observations, actorName: row.actor_name }));
+}
+
+export async function registerWorkwearStockEntry(input: { workwearTypeId: number; quantity: number; observations: string; movementDate: string }) {
+  const result = await supabase.rpc("register_workwear_stock_entry", { p_workwear_type_id: input.workwearTypeId, p_quantity: input.quantity, p_observations: input.observations.trim(), p_movement_date: input.movementDate });
+  fail(result.error);
+}
+
+export async function confirmWorkwearWarehouseReceipt(returnId: number) {
+  const result = await supabase.rpc("confirm_workwear_warehouse_receipt", { p_return_id: returnId });
+  fail(result.error);
 }
 
 export async function registerContractorWorkwearMovement(input: {
@@ -1933,12 +1981,16 @@ export async function terminateContractor(input: {
   terminationDate: string;
   reasonId: number;
   observations: string;
+  workwearChoice: "PENDIENTE" | "ENTREGO" | "BAJA" | null;
+  coordinatorId: string | null;
 }) {
   const result = await supabase.rpc("terminate_contractor", {
     p_contractor_id: input.contractorId,
     p_termination_date: input.terminationDate,
     p_reason_id: input.reasonId,
     p_observations: input.observations.trim(),
+    p_workwear_choice: input.workwearChoice,
+    p_coordinator_id: input.coordinatorId,
   });
   fail(result.error);
   const notification = await supabase.functions.invoke("send-contractor-termination-email", {
