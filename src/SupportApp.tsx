@@ -87,6 +87,7 @@ import {
   loadAvailableContractorsForOperationEdit,
   loadAvailableServiceUnits,
   loadOperationChangeHistory,
+  loadClosedOperationEditBlock,
   loadOperationAssignments,
   loadOperationAlerts,
   loadOperationById,
@@ -124,6 +125,7 @@ import {
   terminateContractor,
   toggleUserClient,
   updateInProgressOperation,
+  updateClosedOperation,
   updateAdminContractor,
   updateContractorNovelty,
   updateAdminDirectPayrollPeriod,
@@ -184,6 +186,7 @@ type Screen =
   | "operations"
   | "operation-detail"
   | "operation-edit"
+  | "operation-closed-edit"
   | "initial"
   | "final"
   | "requests"
@@ -364,7 +367,7 @@ const tabsByRole: Record<Role, { label: string; icon: TabIconName; screen: Scree
     { label: "Operación", icon: "briefcase-outline", screen: "operations" },
     { label: "Personal", icon: "people-outline", screen: "staff" },
     { label: "Actas y pagos", icon: "receipt-outline", screen: "statements" },
-    { label: "Bodega", icon: "hard-hat", screen: "warehouse" },
+    { label: "Dotación", icon: "hard-hat", screen: "warehouse" },
     { label: "Informes", icon: "bar-chart-outline", screen: "statistics" },
   ],
   Administrador: [
@@ -378,6 +381,7 @@ const tabsByRole: Record<Role, { label: string; icon: TabIconName; screen: Scree
 const detailScreens: Screen[] = [
   "operation-detail",
   "operation-edit",
+  "operation-closed-edit",
   "initial",
   "final",
   "new-request",
@@ -1174,6 +1178,7 @@ export default function SupportApp() {
                 operation={selectedOperation}
                 onFinal={() => navigate("final")}
                 onEdit={() => navigate("operation-edit")}
+                onClosedEdit={() => navigate("operation-closed-edit")}
                 onChanged={async () => {
                   await refreshSingleOperation(selectedOperation.id, false);
                   navigate("operations");
@@ -1183,6 +1188,16 @@ export default function SupportApp() {
             {screen === "operation-edit" && selectedOperation && (
               <EditOperation
                 context={context}
+                data={data}
+                operation={selectedOperation}
+                onSaved={async () => {
+                  await refreshSingleOperation(selectedOperation.id);
+                  navigate("operation-detail");
+                }}
+              />
+            )}
+            {screen === "operation-closed-edit" && selectedOperation && context.roleCode === "DIRECTOR" && (
+              <ClosedOperationEditor
                 data={data}
                 operation={selectedOperation}
                 onSaved={async () => {
@@ -2271,12 +2286,13 @@ function Header({
     operations: "Operaciones",
     "operation-detail": context.role === "Director" ? "Revisión de operación" : "Detalle de operación",
     "operation-edit": "Editar operación",
+    "operation-closed-edit": "Editar operación cerrada",
     initial: "Registro inicial",
     final: "Registro final",
     requests: "Solicitudes",
     "new-request": "Nueva solicitud",
     staff: "Personal",
-    warehouse: "Bodega de dotación",
+    warehouse: "Dotación",
     "create-contractor": "Crear contratista",
     contractor: "Perfil del contratista",
     "document-preview": "Documento del contratista",
@@ -2971,12 +2987,14 @@ function OperationDetail({
   operation,
   onFinal,
   onEdit,
+  onClosedEdit,
   onChanged,
 }: {
   context: UserContext;
   operation: Operation;
   onFinal: () => void;
   onEdit: () => void;
+  onClosedEdit: () => void;
   onChanged: () => void;
 }) {
   const [assignments, setAssignments] = useState<Assignment[]>([]);
@@ -3023,6 +3041,17 @@ function OperationDetail({
     });
     return groups;
   }, []);
+
+  const historyValue = (value: unknown) => {
+    if (value === null || value === undefined) return "Sin registrar";
+    if (typeof value !== "object") return String(value);
+    const row = value as Record<string, unknown>;
+    if ("attendance_status" in row) {
+      return `${row.attendance_status ?? "Sin asistencia"}, ${row.extra_hours ?? 0} h extra, ${row.discharged_units ?? 0} unidades${row.observations ? `, ${row.observations}` : ""}`;
+    }
+    if ("venta" in row && "costo" in row) return `Venta ${row.venta} · Costo ${row.costo}`;
+    return JSON.stringify(value);
+  };
 
   const decide = async (decision: "CERRADO" | "CAMBIOS_SOLICITADOS") => {
     if (decision === "CAMBIOS_SOLICITADOS" && !reviewText.trim()) {
@@ -3134,6 +3163,9 @@ function OperationDetail({
           />
         </View>
       )}
+      {context.roleCode === "DIRECTOR" && operation.status === "CERRADO" && (
+        <SecondaryButton label="Editar operación" icon="create-outline" onPress={onClosedEdit} />
+      )}
       {context.roleCode === "DIRECTOR" && (
         <>
           <SectionTitle title="Historial de cambios" action={`${changeHistory.length} cambios`} />
@@ -3154,7 +3186,14 @@ function OperationDetail({
                 {group.entries.map((entry) => (
                   <View key={entry.id} style={styles.auditEntry}>
                     <View style={styles.auditDot} />
-                    <Text style={[styles.description, styles.flex]}>{entry.description}</Text>
+                    <View style={styles.flex}>
+                      <Text style={styles.description}>{entry.description}</Text>
+                      {entry.changeType.startsWith("CLOSED_") && (
+                        <Text style={styles.caption}>
+                          {historyValue(entry.oldValue)} → {historyValue(entry.newValue)}
+                        </Text>
+                      )}
+                    </View>
                   </View>
                 ))}
               </View>
@@ -3941,6 +3980,201 @@ function EditOperation({
           }).finally(() => setCheckingContractor(false));
         }}
       />
+    </Page>
+  );
+}
+
+function ClosedOperationEditor({
+  data, operation, onSaved,
+}: {
+  data: AppData;
+  operation: Operation;
+  onSaved: () => void;
+}) {
+  const discharge = operation.operationType === "DESCARGUE";
+  const [date, setDate] = useState(operation.date);
+  const [clientId, setClientId] = useState(operation.clientId);
+  const [areaId, setAreaId] = useState(operation.areaId);
+  const [shiftId, setShiftId] = useState(operation.shiftId ?? 0);
+  const [unitTypeId, setUnitTypeId] = useState(operation.serviceUnitTypeId ?? 0);
+  const [plannedUnits, setPlannedUnits] = useState(String(operation.plannedUnits ?? ""));
+  const [actualUnits, setActualUnits] = useState(String(operation.actualUnits ?? ""));
+  const [observations, setObservations] = useState(operation.observations ?? "");
+  const [assignments, setAssignments] = useState<Assignment[]>([]);
+  const [originalAssignments, setOriginalAssignments] = useState<Assignment[]>([]);
+  const [serviceUnits, setServiceUnits] = useState(data.serviceUnitTypes);
+  const [block, setBlock] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [confirmSecondShift, setConfirmSecondShift] = useState(false);
+  const [calendarVisible, setCalendarVisible] = useState(false);
+  const [selector, setSelector] = useState<"client" | "area" | "shift" | "unit" | "contractor" | "attendance" | null>(null);
+  const [attendanceFor, setAttendanceFor] = useState(0);
+  const areas = data.areas.filter((area) => area.clientId === clientId);
+  const shifts = data.shifts.filter((shift) => shift.areaId === areaId);
+
+  useEffect(() => {
+    Promise.all([loadOperationAssignments(operation.id), loadClosedOperationEditBlock(operation.id)])
+      .then(([rows, reason]) => {
+        const normalized = rows.map((row) => ({
+          ...row,
+          attendanceStatus: row.attendanceStatus ?? "ASISTIÓ",
+          extraHours: Number(row.extraHours ?? 0),
+          dischargedUnits: Number(row.dischargedUnits ?? 0),
+        }));
+        setAssignments(normalized);
+        setOriginalAssignments(normalized);
+        setBlock(reason);
+      })
+      .catch((cause) => showMessage("No fue posible cargar", errorMessage(cause)))
+      .finally(() => setLoading(false));
+  }, [operation.id]);
+
+  useEffect(() => {
+    if (discharge && areaId) {
+      loadAvailableServiceUnits(areaId, date)
+        .then(setServiceUnits)
+        .catch((cause) => showMessage("No fue posible cargar las unidades", errorMessage(cause)));
+    }
+  }, [areaId, date, discharge]);
+
+  const updatePerson = (contractorId: number, patch: Partial<Assignment>) => {
+    setAssignments((rows) => rows.map((row) => row.contractorId === contractorId ? { ...row, ...patch } : row));
+  };
+
+  const save = () => {
+    if (block) { showMessage("Edición bloqueada", block); return; }
+    if (!clientId || !areaId || !date || (discharge ? !unitTypeId : !shiftId) || assignments.length === 0) {
+      showMessage("Completa la operación", "Indica fecha, cliente, área, turno o unidad y al menos un contratista.");
+      return;
+    }
+    if (discharge) {
+      const planned = Number(plannedUnits);
+      const actual = Number(actualUnits);
+      const assigned = assignments.reduce((sum, item) => sum + item.dischargedUnits, 0);
+      if (!/^\d+(\.\d{1,2})?$/.test(plannedUnits) || planned <= 0
+        || !/^\d+(\.\d{1,2})?$/.test(actualUnits) || actual < 0
+        || Math.round(assigned * 100) !== Math.round(actual * 100)) {
+        showMessage("Unidades inválidas", "Verifica las unidades planeadas, descargadas y su distribución por contratista.");
+        return;
+      }
+      if (actual === 0 && !observations.trim()) {
+        showMessage("Observación requerida", "Explica por qué el descargue terminó con cero unidades.");
+        return;
+      }
+    }
+    const changes: string[] = [];
+    if (date !== operation.date) changes.push(`Fecha: ${formatDate(operation.date)} → ${formatDate(date)}`);
+    if (clientId !== operation.clientId) changes.push(`Cliente: ${operation.client} → ${data.clients.find((item) => item.id === clientId)?.name ?? clientId}`);
+    if (areaId !== operation.areaId) changes.push(`Área: ${operation.area} → ${areas.find((item) => item.id === areaId)?.name ?? areaId}`);
+    if (!discharge && shiftId !== operation.shiftId) changes.push(`Turno: ${operation.shift} → ${shifts.find((item) => item.id === shiftId)?.name ?? shiftId}`);
+    if (discharge && unitTypeId !== operation.serviceUnitTypeId) changes.push(`Unidad: ${operation.serviceUnitType} → ${serviceUnits.find((item) => item.id === unitTypeId)?.name ?? unitTypeId}`);
+    if (discharge && Number(plannedUnits) !== operation.plannedUnits) changes.push(`Unidades planeadas: ${operation.plannedUnits} → ${plannedUnits}`);
+    if (discharge && Number(actualUnits) !== operation.actualUnits) changes.push(`Unidades descargadas: ${operation.actualUnits} → ${actualUnits}`);
+    if (observations.trim() !== (operation.observations ?? "").trim()) changes.push("Observaciones generales");
+    for (const person of assignments) {
+      const before = originalAssignments.find((item) => item.contractorId === person.contractorId);
+      if (!before) changes.push(`Se añadió ${person.contractorName}`);
+      else if (before.attendanceStatus !== person.attendanceStatus
+        || before.extraHours !== person.extraHours || before.dischargedUnits !== person.dischargedUnits
+        || (before.observations ?? "").trim() !== (person.observations ?? "").trim()) {
+        changes.push(`Se modificó ${person.contractorName}`);
+      }
+    }
+    for (const person of originalAssignments) {
+      if (!assignments.some((item) => item.contractorId === person.contractorId)) changes.push(`Se retiró ${person.contractorName}`);
+    }
+    if (!changes.length) { showMessage("Sin cambios", "No realizaste cambios en la operación."); return; }
+    confirmAction(
+      "Guardar operación cerrada",
+      `Se recalcularán ventas y costos.\n\n${changes.map((item) => `• ${item}`).join("\n")}`,
+      "Guardar",
+      () => void (async () => {
+        setSaving(true);
+        try {
+          const count = await updateClosedOperation({
+            operationId: operation.id, date, clientId, areaId,
+            shiftId: discharge ? null : shiftId,
+            serviceUnitTypeId: discharge ? unitTypeId : null,
+            plannedUnits: discharge ? Number(plannedUnits) : null,
+            actualUnits: discharge ? Number(actualUnits) : null,
+            observations,
+            assignments,
+            confirmedSecondShiftContractorIds: confirmSecondShift ? assignments.map((row) => row.contractorId) : [],
+          });
+          if (count === 0) { showMessage("Sin cambios", "La operación ya tenía estos valores."); return; }
+          showMessage("Operación actualizada", "Los cambios y los nuevos importes quedaron registrados.");
+          await onSaved();
+        } catch (cause) {
+          showMessage("No fue posible guardar", errorMessage(cause));
+        } finally { setSaving(false); }
+      })(),
+    );
+  };
+
+  return (
+    <Page>
+      <Notice icon="create-outline" text="Solo el Director puede corregir una operación cerrada. Al guardar se recalculan sus ventas y costos." />
+      {block && <Notice icon="alert-circle-outline" tone="error" text={block} />}
+      {loading ? <ActivityIndicator color={C.navy} /> : !block && <>
+        <FormCard title="Información de la operación">
+          <Choice label="Fecha" value={formatDate(date)} icon="calendar-outline" onPress={() => setCalendarVisible(true)} />
+          <Choice label="Tipo" value={discharge ? "Descargue" : "Turno"} icon="swap-horizontal-outline" disabled />
+          <Choice label="Cliente" value={data.clients.find((item) => item.id === clientId)?.name ?? operation.client} icon="business-outline" onPress={() => setSelector("client")} />
+          <Choice label="Área" value={areas.find((item) => item.id === areaId)?.name ?? operation.area} icon="location-outline" onPress={() => setSelector("area")} />
+          {discharge ? <>
+            <Choice label="Tipo de unidad" value={serviceUnits.find((item) => item.id === unitTypeId)?.name ?? operation.serviceUnitType ?? "Selecciona"} icon="cube-outline" onPress={() => setSelector("unit")} />
+            <Text style={styles.fieldLabel}>Unidades planeadas</Text>
+            <TextInput value={plannedUnits} onChangeText={(value) => /^\d*(\.\d{0,2})?$/.test(value) && setPlannedUnits(value)} keyboardType="decimal-pad" style={styles.input} />
+            <Text style={styles.fieldLabel}>Unidades descargadas</Text>
+            <TextInput value={actualUnits} onChangeText={(value) => /^\d*(\.\d{0,2})?$/.test(value) && setActualUnits(value)} keyboardType="decimal-pad" style={styles.input} />
+          </> : <Choice label="Turno" value={shifts.find((item) => item.id === shiftId)?.name ?? operation.shift} icon="time-outline" onPress={() => setSelector("shift")} />}
+        </FormCard>
+        <SectionTitle title="Personal y registro final" action={`${assignments.length} personas`} />
+        {assignments.map((person) => <View key={person.contractorId} style={styles.formCard}>
+          <View style={styles.personRowPlain}>
+            <Initials name={person.contractorName} />
+            <Text style={[styles.personName, styles.flex]}>{person.contractorName}</Text>
+            <Pressable onPress={() => setAssignments((rows) => rows.filter((row) => row.contractorId !== person.contractorId))}>
+              <Ionicons name="trash-outline" size={20} color={C.red} />
+            </Pressable>
+          </View>
+          <Choice label="Asistencia" value={person.attendanceStatus ?? "ASISTIÓ"} icon="checkmark-circle-outline" onPress={() => { setAttendanceFor(person.contractorId); setSelector("attendance"); }} />
+          {discharge ? <>
+            <Text style={styles.fieldLabel}>Unidades descargadas</Text>
+            <TextInput value={String(person.dischargedUnits)} onChangeText={(value) => /^\d*(\.\d{0,2})?$/.test(value) && updatePerson(person.contractorId, { dischargedUnits: Number(value) || 0 })} editable={person.attendanceStatus === "ASISTIÓ"} keyboardType="decimal-pad" style={styles.input} />
+          </> : <>
+            <Text style={styles.fieldLabel}>Horas extra</Text>
+            <TextInput value={String(person.extraHours)} onChangeText={(value) => /^\d*(\.\d{0,2})?$/.test(value) && updatePerson(person.contractorId, { extraHours: Number(value) || 0 })} editable={person.attendanceStatus === "ASISTIÓ"} keyboardType="decimal-pad" style={styles.input} />
+          </>}
+          <Text style={styles.fieldLabel}>Observaciones del contratista</Text>
+          <TextInput value={person.observations ?? ""} onChangeText={(value) => updatePerson(person.contractorId, { observations: value })} multiline style={styles.textArea} />
+        </View>)}
+        <SecondaryButton label="Añadir contratista" icon="person-add-outline" onPress={() => setSelector("contractor")} />
+        {!discharge && <Pressable style={styles.between} onPress={() => setConfirmSecondShift((current) => !current)}>
+          <Text style={styles.fieldLabel}>Confirmo asignaciones a segundo turno cuando aplique</Text>
+          <Switch value={confirmSecondShift} onValueChange={setConfirmSecondShift} />
+        </Pressable>}
+        <FormCard title="Observaciones generales">
+          <TextInput value={observations} onChangeText={setObservations} multiline style={styles.textArea} />
+        </FormCard>
+        <PrimaryButton label={saving ? "Guardando..." : "Guardar cambios"} icon="save-outline" disabled={saving} onPress={save} />
+      </>}
+      <CalendarModal visible={calendarVisible} selectedDate={date} title="Fecha de la operación" subtitle="Selecciona la fecha corregida." onClose={() => setCalendarVisible(false)} onSelect={(value) => { setDate(value); setCalendarVisible(false); }} />
+      <DropdownModal visible={selector === "client"} title="Cliente" options={data.clients} selectedId={clientId} onClose={() => setSelector(null)} onSelect={(id) => { setClientId(id); setAreaId(0); setShiftId(0); setUnitTypeId(0); setSelector(null); }} />
+      <DropdownModal visible={selector === "area"} title="Área" options={areas} selectedId={areaId} onClose={() => setSelector(null)} onSelect={(id) => { setAreaId(id); setShiftId(0); setUnitTypeId(0); setSelector(null); }} />
+      <DropdownModal visible={selector === "shift"} title="Turno" options={shifts} selectedId={shiftId} onClose={() => setSelector(null)} onSelect={(id) => { setShiftId(id); setSelector(null); }} />
+      <DropdownModal visible={selector === "unit"} title="Tipo de unidad" options={serviceUnits} selectedId={unitTypeId} onClose={() => setSelector(null)} onSelect={(id) => { setUnitTypeId(id); setSelector(null); }} />
+      <DropdownModal visible={selector === "contractor"} title="Añadir contratista" options={data.contractors.filter((item) => item.active && !assignments.some((row) => row.contractorId === item.id)).map((item) => ({ id: item.id, name: item.fullName, detail: item.document }))} selectedId={0} searchable searchPlaceholder="Buscar contratista" onClose={() => setSelector(null)} onSelect={(id) => {
+        const contractor = data.contractors.find((item) => item.id === id);
+        if (contractor) setAssignments((rows) => [...rows, { assignmentId: -id, contractorId: id, contractorName: contractor.fullName, areaName: operation.area, attendanceStatus: "ASISTIÓ", workedQuantity: 1, extraHours: 0, dischargedUnits: 0, observations: null }]);
+        setSelector(null);
+      }} />
+      <DropdownModal visible={selector === "attendance"} title="Asistencia" options={data.attendanceStatuses} selectedId={data.attendanceStatuses.find((item) => item.name === assignments.find((row) => row.contractorId === attendanceFor)?.attendanceStatus)?.id ?? 1} onClose={() => setSelector(null)} onSelect={(id) => {
+        const status = data.attendanceStatuses.find((item) => item.id === id)?.name ?? "ASISTIÓ";
+        updatePerson(attendanceFor, { attendanceStatus: status, ...(status !== "ASISTIÓ" ? { extraHours: 0, dischargedUnits: 0 } : {}) });
+        setSelector(null);
+      }} />
     </Page>
   );
 }
