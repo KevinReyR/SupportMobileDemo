@@ -21,7 +21,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as DocumentPicker from "expo-document-picker";
 import * as FileSystem from "expo-file-system/legacy";
@@ -198,6 +198,7 @@ type Screen =
   | "statements"
   | "users";
 type IconName = React.ComponentProps<typeof Ionicons>["name"];
+type TabIconName = IconName | "hard-hat";
 
 function showMessage(title: string, message: string) {
   if (Platform.OS === "web" && typeof window !== "undefined") {
@@ -346,7 +347,7 @@ function mergeOperationCache(current: Operation[], incoming: Operation[]) {
   );
 }
 
-const tabsByRole: Record<Role, { label: string; icon: IconName; screen: Screen }[]> = {
+const tabsByRole: Record<Role, { label: string; icon: TabIconName; screen: Screen }[]> = {
   Coordinador: [
     { label: "Operación", icon: "briefcase-outline", screen: "operations" },
     { label: "Solicitudes", icon: "document-text-outline", screen: "requests" },
@@ -363,6 +364,7 @@ const tabsByRole: Record<Role, { label: string; icon: IconName; screen: Screen }
     { label: "Operación", icon: "briefcase-outline", screen: "operations" },
     { label: "Personal", icon: "people-outline", screen: "staff" },
     { label: "Actas y pagos", icon: "receipt-outline", screen: "statements" },
+    { label: "Bodega", icon: "hard-hat", screen: "warehouse" },
     { label: "Informes", icon: "bar-chart-outline", screen: "statistics" },
   ],
   Administrador: [
@@ -1241,7 +1243,6 @@ export default function SupportApp() {
                   onRefreshAssignments={refreshTodayAssignments}
                   onOpen={openContractor}
                   onCreate={() => navigate("create-contractor")}
-                  onWarehouse={() => navigate("warehouse")}
                 />
               )
             )}
@@ -5295,7 +5296,6 @@ function Staff({
   onRefreshAssignments,
   onOpen,
   onCreate,
-  onWarehouse,
 }: {
   context: UserContext;
   contractors: Contractor[];
@@ -5304,7 +5304,6 @@ function Staff({
   onRefreshAssignments: () => Promise<void>;
   onOpen: (id: number) => void;
   onCreate: () => void;
-  onWarehouse: () => void;
 }) {
   type ContractStatusFilter = "TODOS" | "ACTIVO" | "INACTIVO";
   type ContractAgeFilter = 0 | 3 | 6 | 12;
@@ -5428,7 +5427,6 @@ function Staff({
           <Ionicons name="add" color={C.white} size={26} />
         </Pressable>
       </View>
-      {context.roleCode === "DIRECTOR" && <SecondaryButton label="Inventario de dotación" icon="cube-outline" onPress={onWarehouse} />}
       {context.role === "Director" && pendingCount > 0 && (
         <Pressable style={styles.pendingContractorsCard} onPress={togglePending}>
           <Ionicons name="alert-circle-outline" size={22} color={C.orange} />
@@ -6536,12 +6534,14 @@ function workwearMovementSuccess(type: WorkwearMovementType) {
 }
 
 function WorkwearWarehouseScreen({ workwearTypes }: { workwearTypes: AppData["workwearTypes"] }) {
+  const { width } = useWindowDimensions();
   const [stock, setStock] = useState<Awaited<ReturnType<typeof loadWorkwearStock>>>([]);
   const [pending, setPending] = useState<Awaited<ReturnType<typeof loadPendingWorkwearReturns>>>([]);
   const [movements, setMovements] = useState<Awaited<ReturnType<typeof loadWorkwearStockMovements>>>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [entryVisible, setEntryVisible] = useState(false);
   const [typeId, setTypeId] = useState(workwearTypes[0]?.id ?? 0);
   const [quantity, setQuantity] = useState("");
   const [observations, setObservations] = useState("");
@@ -6558,6 +6558,12 @@ function WorkwearWarehouseScreen({ workwearTypes }: { workwearTypes: AppData["wo
     finally { setLoading(false); }
   }, []);
   useEffect(() => { void refresh(); }, [refresh]);
+  function openEntry() {
+    setTypeId(workwearTypes[0]?.id ?? 0);
+    setQuantity("");
+    setObservations("");
+    setEntryVisible(true);
+  }
   async function saveEntry() {
     if (!typeId || !Number.isInteger(Number(quantity)) || Number(quantity) <= 0 || !observations.trim()) {
       showMessage("Completa la entrada", "Selecciona el tipo, la cantidad y una observación que indique si es compra o existencia inicial.");
@@ -6566,8 +6572,11 @@ function WorkwearWarehouseScreen({ workwearTypes }: { workwearTypes: AppData["wo
     setSaving(true);
     try {
       await registerWorkwearStockEntry({ workwearTypeId: typeId, quantity: Number(quantity), observations, movementDate: todayIso() });
-      setQuantity(""); setObservations(""); await refresh();
-      showMessage("Entrada registrada", "El inventario disponible fue actualizado.");
+      setEntryVisible(false);
+      setQuantity("");
+      setObservations("");
+      await refresh();
+      showMessage("Entrada registrada", "La entrada quedó guardada en bodega.");
     } catch (cause) { showMessage("No fue posible registrar", errorMessage(cause)); }
     finally { setSaving(false); }
   }
@@ -6577,24 +6586,33 @@ function WorkwearWarehouseScreen({ workwearTypes }: { workwearTypes: AppData["wo
     catch (cause) { showMessage("No fue posible confirmar", errorMessage(cause)); }
     finally { setSaving(false); }
   }
-  return <Page loading={loading} onRefresh={refresh}>
-    <SectionTitle title="Bodega de dotación" action="Inventario y recepciones" />
+  const tileWidth = width >= 1100 ? "23.8%" : width >= 700 ? "31.8%" : "47.5%";
+  return <>
+    <Page loading={loading} onRefresh={refresh}>
+    <View style={styles.workwearWarehouseHeader}>
+      <View style={styles.workwearWarehouseHeading}>
+        <MaterialCommunityIcons name="hard-hat" size={27} color={C.navy} />
+        <Text style={styles.greeting}>Bodega de dotación</Text>
+      </View>
+      <Pressable accessibilityRole="button" style={styles.workwearWarehouseAdd} onPress={openEntry}>
+        <Ionicons name="add-circle-outline" size={19} color={C.white} />
+        <Text style={styles.workwearWarehouseAddText}>Registrar entrada</Text>
+      </Pressable>
+    </View>
     {error && <Notice icon="alert-circle-outline" text={error} tone="error" />}
     {error && <SecondaryButton label="Reintentar" icon="refresh-outline" onPress={() => { void refresh(); }} />}
-    <View style={styles.formCard}>
-      <Text style={styles.formTitle}>Inventario disponible</Text>
-      {stock.length === 0 && !loading ? <Text style={styles.caption}>No hay tipos de dotación registrados.</Text> : stock.map((item) =>
-        <Text key={item.workwearTypeId} style={styles.cardMeta}>{item.workwearTypeName}: {item.availableQuantity}</Text>)}
-    </View>
-    <View style={styles.formCard}>
-      <Text style={styles.formTitle}>Registrar entrada</Text>
-      <Choice label="Tipo de dotación" icon="shirt-outline" value={workwearTypes.find((item) => item.id === typeId)?.name ?? "Selecciona"} onPress={() => setPickerOpen(true)} />
-      <Label text="Cantidad" />
-      <Input icon="layers-outline" value={quantity} onChangeText={(value) => setQuantity(value.replace(/[^0-9]/g, ""))} keyboardType="number-pad" placeholder="Cantidad" />
-      <Label text="Observación" />
-      <TextInput value={observations} onChangeText={setObservations} style={styles.textArea} multiline placeholder="Compra o existencia inicial" />
-      <PrimaryButton label={saving ? "Guardando..." : "Registrar entrada"} icon="add-circle-outline" disabled={saving} onPress={() => { void saveEntry(); }} />
-    </View>
+    <SectionTitle title="Inventario disponible" />
+    {stock.length === 0 && loading ? <ActivityIndicator color={C.navy} /> : stock.length === 0 ? (
+      <EmptyState icon="cube-outline" text="No hay tipos de dotación registrados." />
+    ) : <View style={styles.workwearWarehouseGrid}>
+      {stock.map((item) => <View key={item.workwearTypeId} style={[styles.workwearWarehouseCard, { width: tileWidth }]}>
+        <Text style={styles.workwearWarehouseCardTitle}>{item.workwearTypeName}</Text>
+        <View style={styles.workwearWarehouseCardCount}>
+          <Text style={styles.workwearWarehouseCardValue}>{item.availableQuantity}</Text>
+          <Text style={styles.workwearWarehouseCardUnit}>unidades</Text>
+        </View>
+      </View>)}
+    </View>}
     <View style={styles.formCard}>
       <Text style={styles.formTitle}>Pendiente de ingreso a bodega</Text>
       {pending.length === 0 && !loading && <Text style={styles.caption}>No hay entregas por confirmar.</Text>}
@@ -6617,8 +6635,34 @@ function WorkwearWarehouseScreen({ workwearTypes }: { workwearTypes: AppData["wo
         </View>
       </View>)}
     </View>
-    <DropdownModal visible={pickerOpen} title="Tipo de dotación" options={workwearTypes} selectedId={typeId} onClose={() => setPickerOpen(false)} onSelect={(id) => { setTypeId(id); setPickerOpen(false); }} />
-  </Page>;
+    </Page>
+    <Modal visible={entryVisible && !pickerOpen} transparent animationType="fade" onRequestClose={() => { if (!saving) setEntryVisible(false); }}>
+      <KeyboardAvoidingView style={styles.modalKeyboardAvoider} behavior={Platform.OS === "ios" ? "padding" : "height"}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.workwearModalCard}>
+            <ScrollView contentContainerStyle={styles.workwearModalContent} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+              <View style={styles.between}>
+                <Text style={styles.formTitle}>Registrar entrada</Text>
+                <Pressable accessibilityRole="button" accessibilityLabel="Cerrar" style={styles.iconButton} onPress={() => setEntryVisible(false)} disabled={saving}>
+                  <Ionicons name="close" size={20} color={C.ink} />
+                </Pressable>
+              </View>
+              <Choice label="Tipo de Dotación *" icon="shirt-outline" value={workwearTypes.find((item) => item.id === typeId)?.name ?? "Selecciona"} onPress={() => setPickerOpen(true)} />
+              <Label text="Cantidad *" />
+              <Input icon="layers-outline" value={quantity} onChangeText={(value) => setQuantity(value.replace(/[^0-9]/g, ""))} keyboardType="number-pad" placeholder="Cantidad" />
+              <Label text="Observación *" />
+              <TextInput value={observations} onChangeText={setObservations} style={[styles.textArea, styles.workwearTextArea]} multiline placeholder="Compra o existencia inicial" placeholderTextColor="#929BAD" />
+              <View style={styles.terminationActions}>
+                <View style={styles.flex}><SecondaryButton label="Cancelar" icon="close-outline" disabled={saving} onPress={() => setEntryVisible(false)} /></View>
+                <View style={styles.flex}><PrimaryButton label={saving ? "Guardando..." : "Guardar entrada"} icon="save-outline" disabled={saving} onPress={() => { void saveEntry(); }} /></View>
+              </View>
+            </ScrollView>
+          </View>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+    <DropdownModal visible={pickerOpen} title="Tipo de Dotación" options={workwearTypes} selectedId={typeId} onClose={() => setPickerOpen(false)} onSelect={(id) => { setTypeId(id); setPickerOpen(false); }} />
+  </>;
 }
 
 const ContractorWorkwearSection = forwardRef<
@@ -11466,7 +11510,7 @@ function BottomNav({
   active,
   onPress,
 }: {
-  tabs: { label: string; icon: IconName; screen: Screen }[];
+  tabs: { label: string; icon: TabIconName; screen: Screen }[];
   active: Screen;
   onPress: (screen: Screen) => void;
 }) {
@@ -11480,7 +11524,9 @@ function BottomNav({
         return (
           <Pressable key={tab.screen} style={styles.tab} onPress={() => onPress(tab.screen)}>
             <View style={[styles.tabIcon, selected && styles.tabIconActive]}>
-              <Ionicons name={tab.icon} size={20} color={selected ? C.white : C.muted} />
+              {tab.icon === "hard-hat"
+                ? <MaterialCommunityIcons name="hard-hat" size={20} color={selected ? C.white : C.muted} />
+                : <Ionicons name={tab.icon} size={20} color={selected ? C.white : C.muted} />}
             </View>
             <Text style={[styles.tabLabel, selected && styles.tabLabelActive]}>{tab.label}</Text>
           </Pressable>
@@ -11642,6 +11688,16 @@ const styles = StyleSheet.create({
   infoValue: { color: C.ink, fontSize: 11, fontWeight: "700", maxWidth: "58%", textAlign: "right" },
   extra: { color: C.navy, fontSize: 11, fontWeight: "900" },
   documentsSection: { gap: 10 },
+  workwearWarehouseHeader: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 4 },
+  workwearWarehouseHeading: { flexDirection: "row", alignItems: "center", gap: 10, flexShrink: 1 },
+  workwearWarehouseAdd: { minHeight: 44, borderRadius: 13, paddingHorizontal: 14, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, backgroundColor: C.navy },
+  workwearWarehouseAddText: { color: C.white, fontSize: 12, fontWeight: "800" },
+  workwearWarehouseGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
+  workwearWarehouseCard: { minWidth: 126, minHeight: 112, borderRadius: 16, padding: 15, backgroundColor: C.white, borderWidth: 1, borderColor: C.line, justifyContent: "space-between", gap: 10 },
+  workwearWarehouseCardTitle: { color: C.ink, fontSize: 13, lineHeight: 18, fontWeight: "800" },
+  workwearWarehouseCardCount: { flexDirection: "row", alignItems: "baseline", gap: 6 },
+  workwearWarehouseCardValue: { color: C.navy, fontSize: 28, lineHeight: 32, fontWeight: "900", fontVariant: ["tabular-nums"] },
+  workwearWarehouseCardUnit: { color: C.muted, fontSize: 11, fontWeight: "600" },
   workwearSummaryGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   workwearSummaryCard: { width: "48.5%", minWidth: 138, backgroundColor: C.white, borderRadius: 14, padding: 10, gap: 2, borderWidth: 1, borderColor: C.line },
   workwearSummaryTitle: { color: C.ink, fontSize: 12, fontWeight: "900" },
