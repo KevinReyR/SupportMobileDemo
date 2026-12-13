@@ -109,6 +109,20 @@ export interface OperationEditInput {
   confirmedSecondShiftContractorIds: number[];
 }
 
+export interface ClosedOperationEditInput {
+  operationId: number;
+  date: string;
+  clientId: number;
+  areaId: number;
+  shiftId: number | null;
+  serviceUnitTypeId: number | null;
+  plannedUnits: number | null;
+  actualUnits: number | null;
+  observations: string;
+  assignments: Assignment[];
+  confirmedSecondShiftContractorIds: number[];
+}
+
 export type ShiftAssignmentCheckStatus =
   | "AVAILABLE"
   | "CONFIRM_REQUIRED"

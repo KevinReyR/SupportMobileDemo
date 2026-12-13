@@ -33,6 +33,7 @@ import type {
   OperationCursor,
   OperationChangeHistoryItem,
   OperationEditInput,
+  ClosedOperationEditInput,
   OperationPage,
   PersonnelRequest,
   Role,
@@ -1417,6 +1418,38 @@ export async function updateInProgressOperation(input: OperationEditInput): Prom
   });
   fail(result.error);
   return Number(result.data ?? 0);
+}
+
+export async function updateClosedOperation(input: ClosedOperationEditInput): Promise<number> {
+  const result = await supabase.rpc("update_closed_operation", {
+    p_operation_id: input.operationId,
+    p_operation_date: input.date,
+    p_client_id: input.clientId,
+    p_area_id: input.areaId,
+    p_shift_id: input.shiftId,
+    p_service_unit_type_id: input.serviceUnitTypeId,
+    p_planned_units: input.plannedUnits,
+    p_actual_units: input.actualUnits,
+    p_observations: input.observations,
+    p_assignments: input.assignments.map((assignment) => ({
+      contractor_id: assignment.contractorId,
+      attendance_status: assignment.attendanceStatus ?? "ASISTIÓ",
+      extra_hours: assignment.extraHours,
+      discharged_units: assignment.dischargedUnits,
+      observations: assignment.observations,
+    })),
+    p_confirmed_second_shift_contractor_ids: input.confirmedSecondShiftContractorIds,
+  });
+  fail(result.error);
+  return Number(result.data ?? 0);
+}
+
+export async function loadClosedOperationEditBlock(operationId: number): Promise<string | null> {
+  const result = await supabase.rpc("get_closed_operation_edit_block", {
+    p_operation_id: operationId,
+  });
+  fail(result.error);
+  return result.data || null;
 }
 
 export async function loadOperationChangeHistory(
