@@ -74,7 +74,7 @@ Deno.serve(async (req) => {
       .single(),
     serviceClient
       .from("contractor_contract")
-      .select("id,start_date,end_date,contract_type,termination_reason_id,termination_observations,terminated_by,terminated_at")
+      .select("id,start_date,end_date,contract_type,termination_reason_id,termination_observations,terminated_by,terminated_at,workwear_disposition")
       .eq("contractor_id", contractorId)
       .not("terminated_at", "is", null)
       .order("terminated_at", { ascending: false })
@@ -150,6 +150,20 @@ Deno.serve(async (req) => {
     ? `${actorResult.data.name ?? ""} ${actorResult.data.last_name ?? ""}`.trim()
     : userData.user.email ?? "Usuario interno";
   const bannerUrl = `${supabaseUrl.replace(/\/$/, "")}/storage/v1/object/public/supplies/images/bannersupport-email.jpg`;
+  const workwearResult = await serviceClient.from("contractor_workwear_movements")
+    .select("workwear_type_id,movement_type,quantity")
+    .eq("contractor_id", contractorId);
+  if (workwearResult.error) return jsonResponse({ error: "No fue posible consultar la dotación de la desvinculación." }, 500);
+  const workwearBalance = new Map<number, number>();
+  for (const item of workwearResult.data ?? []) {
+    const typeId = Number(item.workwear_type_id);
+    workwearBalance.set(typeId, (workwearBalance.get(typeId) ?? 0) + (item.movement_type === "ENTREGA" ? item.quantity : -item.quantity));
+  }
+  const pendingWorkwear = [...workwearBalance.values()].filter((quantity) => quantity > 0).reduce((sum, quantity) => sum + quantity, 0);
+  const workwearOutcome = contract.workwear_disposition === "PENDIENTE" ? "Pendiente Entrega Dotación"
+    : contract.workwear_disposition === "ENTREGO" ? "Entregó dotación al coordinador; pendiente de ingreso a bodega"
+    : contract.workwear_disposition === "BAJA" ? "Dotación dada de baja"
+    : pendingWorkwear > 0 ? "Sin elección; saldo con contratista" : "Sin saldo pendiente";
   const details = [
     ["Contratista", fullName],
     ["Documento", contractor.document_number],
@@ -160,6 +174,8 @@ Deno.serve(async (req) => {
     ["Fecha de desvinculación", formatDate(contract.end_date)],
     ["Causa", reasonResult.data?.name || "Sin registrar"],
     ["Observación", contract.termination_observations || "Sin observación"],
+    ["Resultado de dotación", workwearOutcome],
+    ["Cantidad pendiente con contratista", String(pendingWorkwear)],
     ["Registrado por", actorName],
     ["Fecha de registro", formatColombiaTimestamp(contract.terminated_at)],
   ];
