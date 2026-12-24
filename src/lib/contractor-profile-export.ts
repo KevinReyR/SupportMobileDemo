@@ -133,7 +133,6 @@ export async function buildContractorProfilePdf(
   field("Fecha de nacimiento", dateLabel(contractor.birthDate));
   field("Ciudad de nacimiento", contractor.birthPlace);
   field("RH", contractor.rh);
-  field("Estado civil", contractor.civilState);
 
   section("Contacto");
   field("Teléfono", contractor.phone);

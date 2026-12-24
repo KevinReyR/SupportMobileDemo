@@ -5564,9 +5564,10 @@ function Staff({
   const [onboardingError, setOnboardingError] = useState("");
   const [onboardingRetry, setOnboardingRetry] = useState(0);
   const [downloading, setDownloading] = useState(false);
+  const showQuickFilters = context.roleCode === "COORDINATOR" || context.roleCode === "DIRECTOR";
   const contractIdsKey = contractors.map((item) => item.onboardingContractId).filter((id) => id !== null).join(",");
   useEffect(() => {
-    if (context.roleCode !== "DIRECTOR") return;
+    if (!showQuickFilters) return;
     let cancelled = false;
     setOnboardingLoading(true);
     setOnboardingError("");
@@ -5580,8 +5581,7 @@ function Staff({
       })
       .finally(() => { if (!cancelled) setOnboardingLoading(false); });
     return () => { cancelled = true; };
-  }, [context.roleCode, contractIdsKey, onboardingRetry]);
-  const showQuickFilters = context.roleCode === "COORDINATOR" || context.roleCode === "DIRECTOR";
+  }, [showQuickFilters, contractIdsKey, onboardingRetry]);
   const pendingCount = contractors.filter((contractor) => contractor.contractStatus === "PENDIENTE").length;
   const today = todayIso();
   const currentAssignments = todayAssignments?.date === today ? todayAssignments : null;
@@ -5601,7 +5601,7 @@ function Staff({
     }
     if (ageFilter > 0 && !(contractor.contractStatus === "ACTIVO" &&
       contractor.contractStartDate && addCalendarMonthsIso(contractor.contractStartDate, ageFilter) <= today)) return false;
-    return context.roleCode !== "DIRECTOR" || onboardingFilter === "TODOS" ||
+    return onboardingFilter === "TODOS" ||
       (onboardingStatuses?.[contractor.onboardingContractId ?? -1] ?? "NO_ENVIADO") === onboardingFilter;
   });
 
@@ -5722,7 +5722,7 @@ function Staff({
             </View>
             <Ionicons name="chevron-down" size={15} color={C.muted} />
           </Pressable>
-          {context.roleCode === "DIRECTOR" && <Pressable
+          {showQuickFilters && <Pressable
             accessibilityRole="button"
             accessibilityLabel={`Estado del onboarding: ${onboardingFilter === "TODOS" ? "Todos" : onboardingLabels[onboardingFilter]}`}
             disabled={onboardingLoading || Boolean(onboardingError)}
@@ -5744,7 +5744,7 @@ function Staff({
         <Text style={styles.caption}>{assignmentsLoading ? "Consultando asignaciones de hoy..." : "No fue posible consultar las asignaciones de hoy."}</Text>
         {!assignmentsLoading && <Pressable onPress={() => { void onRefreshAssignments().catch(() => {}); }}><Text style={styles.staffFilterRetry}>Reintentar</Text></Pressable>}
       </View>}
-      {context.roleCode === "DIRECTOR" && (onboardingLoading || Boolean(onboardingError)) && <View style={styles.staffFilterNotice}>
+      {showQuickFilters && (onboardingLoading || Boolean(onboardingError)) && <View style={styles.staffFilterNotice}>
         <Text style={styles.caption}>{onboardingLoading ? "Cargando estados de onboarding..." : `No fue posible cargar los estados de onboarding: ${onboardingError}`}</Text>
         {!!onboardingError && <Pressable onPress={() => setOnboardingRetry((value) => value + 1)}><Text style={styles.staffFilterRetry}>Reintentar</Text></Pressable>}
       </View>}
@@ -5810,7 +5810,7 @@ function Staff({
               <Text style={styles.cardMeta}>{contractor.lastClient} ⋅ {contractor.lastArea}</Text>
               <Text style={styles.caption}>{formatDate(contractor.lastDate)}</Text>
               {contractor.pendingWorkwearReturn && <Text style={styles.caption}>Pendiente Entrega Dotación</Text>}
-              {context.roleCode === "DIRECTOR" && onboardingStatuses && (
+              {showQuickFilters && onboardingStatuses && (
                 <Text style={styles.caption}>Onboarding: {onboardingLabels[onboardingStatuses[contractor.onboardingContractId ?? -1] ?? "NO_ENVIADO"]}</Text>
               )}
             </View>
