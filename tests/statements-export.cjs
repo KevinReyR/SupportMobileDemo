@@ -47,7 +47,10 @@ const statement = {
     readableText+=' '+content.items.map(item=>item.str).join(' ');
   }
   await readablePdf.destroy();
-  assert(!readableText.includes(statement.header.issuer_name));
+  assert(readableText.includes('Gerente de Prueba'));
+  assert(readableText.includes(statement.header.issuer_name));
+  assert(readableText.lastIndexOf('Gerente de Prueba') < readableText.lastIndexOf(statement.header.issuer_name));
+  assert.equal(readableText.split(statement.header.issuer_name).length-1,1);
   assert(!readableText.includes(statement.header.issuer_nit));
   const single={...statement,lines:statement.lines.slice(0,1),subtotal:396000,vat:75240,total:471240};
   const singleBytes=await mod.exports.statementPdf(single,banner,{name:'Gerente de Prueba'});

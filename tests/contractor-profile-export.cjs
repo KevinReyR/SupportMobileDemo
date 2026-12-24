@@ -70,7 +70,7 @@ function hasBanner(page, pdf) {
     'Información personal', 'Bogotá', 'Contacto', 'Seguridad Social', 'Nueva EPS', 'Sura', 'Colpensiones']) {
     assert(text.includes(value), `Falta ${value} en la ficha`);
   }
-  for (const value of ['Residencia', 'Contacto de emergencia', 'Ana Núñez', 'Cundinamarca', 'Soacha']) {
+  for (const value of ['Estado civil', 'Soltera', 'Residencia', 'Contacto de emergencia', 'Ana Núñez', 'Cundinamarca', 'Soacha']) {
     assert(!text.includes(value), `Sobra ${value} en la ficha`);
   }
 

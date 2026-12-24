@@ -29,7 +29,7 @@ export async function statementPdf(s: Statement, bannerBytes: Uint8Array, signer
   const ink = rgb(.09, .16, .34), muted = rgb(.34, .4, .51);
   const grid = rgb(.76, .81, .88), headerFill = rgb(.09, .17, .36);
   const alternateFill = rgb(.96, .97, .99);
-  const signatureReserve = signer ? 135 : 0;
+  const signatureReserve = signer ? 148 : 0;
   let page = pdf.addPage([pageWidth, pageHeight]), y = 0;
 
   const wrap = (text: string, width: number, size = 8, face = font): string[] => {
@@ -146,6 +146,7 @@ export async function statementPdf(s: Statement, bannerBytes: Uint8Array, signer
     page.drawLine({ start: { x: (pageWidth - 190) / 2, y }, end: { x: (pageWidth + 190) / 2, y }, thickness: .7, color: grid });
     y -= 16;
     centered(signer.name, y, 9, bold); y -= 13;
+    centered(s.header.issuer_name, y, 9); y -= 13;
   }
   pdf.getPages().forEach((p, index, all) => {
     const text = 'Página ' + (index + 1) + ' de ' + all.length;
